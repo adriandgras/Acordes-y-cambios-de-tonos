@@ -1,0 +1,6 @@
+{
+  "name": "Acordes Alabanza",
+  "description": "Cancionero y transpositor de acordes por compases para agrupaciones de alabanza.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

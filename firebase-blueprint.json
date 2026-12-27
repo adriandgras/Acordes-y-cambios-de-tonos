@@ -1,0 +1,140 @@
+{
+  "entities": {
+    "Song": {
+      "title": "Song",
+      "description": "A worship chord chart song belonging to a user's repertoire, supporting measure bars, beat timings, key transposition settings, and N:M tag IDs.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Song title (1 to 150 characters)."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Artist or ministry name (0 to 120 characters)."
+        },
+        "originalKey": {
+          "type": "string",
+          "description": "Original musical key (e.g. A, Bb, F#m)."
+        },
+        "timeSignature": {
+          "type": "string",
+          "description": "Time signature (e.g. 4/4, 3/4, 6/8)."
+        },
+        "tempoBpm": {
+          "type": "integer",
+          "description": "Optional tempo in BPM (0 when unspecified, up to 300)."
+        },
+        "content": {
+          "type": "string",
+          "description": "Full chord chart content in the band's bar/section format (1 to 25000 characters)."
+        },
+        "preferredSemitones": {
+          "type": "integer",
+          "description": "Saved transposition offset in semitones (-11 to 11)."
+        },
+        "spellingPreference": {
+          "type": "string",
+          "enum": ["AUTO", "SHARP", "FLAT"],
+          "description": "Preferred accidental spelling when transposing."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the song is pinned as a favorite (kept in sync with Favoritos system tag)."
+        },
+        "tagIds": {
+          "type": "array",
+          "description": "Optional bounded list of assigned tag IDs (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "artist",
+        "originalKey",
+        "timeSignature",
+        "tempoBpm",
+        "content",
+        "preferredSemitones",
+        "spellingPreference",
+        "favorite",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Tag": {
+      "title": "Tag",
+      "description": "A reusable custom tag that can be assigned to multiple songs.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the tag (1 to 40 characters)."
+        },
+        "colorIndex": {
+          "type": "integer",
+          "description": "Semantic theme color accent index (0 to 5)."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Manual sort order for displaying tags."
+        },
+        "systemTag": {
+          "type": "boolean",
+          "description": "Whether this tag is a built-in system tag (false for custom tags)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "colorIndex",
+        "sortOrder",
+        "systemTag",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/songs/{songId}": {
+      "schema": {
+        "$ref": "#/entities/Song"
+      },
+      "description": "User-owned worship song chord charts."
+    },
+    "/users/{userId}/tags/{tagId}": {
+      "schema": {
+        "$ref": "#/entities/Tag"
+      },
+      "description": "User-owned reusable tags for categorizing songs."
+    }
+  }
+}

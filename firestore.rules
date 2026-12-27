@@ -1,0 +1,129 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidSong(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+             data.artist is string && data.artist.size() <= 120 &&
+             data.originalKey is string && data.originalKey.size() >= 1 && data.originalKey.size() <= 10 &&
+             data.timeSignature is string && data.timeSignature.size() >= 1 && data.timeSignature.size() <= 12 &&
+             data.tempoBpm is int && data.tempoBpm >= 0 && data.tempoBpm <= 300 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 25000 &&
+             data.preferredSemitones is int && data.preferredSemitones >= -11 && data.preferredSemitones <= 11 &&
+             data.spellingPreference is string && data.spellingPreference in ['AUTO', 'SHARP', 'FLAT'] &&
+             data.favorite is bool &&
+             (!('tagIds' in data) || (data.tagIds is list && data.tagIds.size() <= 20 && (data.tagIds.size() == 0 || data.tagIds[0] is string))) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTag(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 5 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             data.systemTag is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/songs/{songId} {
+      allow get: if isOwner(userId) && isValidId(songId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(songId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'artist', 'originalKey', 'timeSignature',
+                         'tempoBpm', 'content', 'preferredSemitones', 'spellingPreference',
+                         'favorite', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'artist', 'originalKey', 'timeSignature',
+                         'tempoBpm', 'content', 'preferredSemitones', 'spellingPreference',
+                         'favorite', 'tagIds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSong(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(songId) &&
+                       isValidSong(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'artist', 'originalKey', 'timeSignature',
+                           'tempoBpm', 'content', 'favorite', 'tagIds', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'preferredSemitones', 'spellingPreference', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'favorite', 'tagIds', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(songId);
+    }
+
+    match /users/{userId}/tags/{tagId} {
+      allow get: if isOwner(userId) && isValidId(tagId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(tagId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'colorIndex', 'sortOrder', 'systemTag',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'colorIndex', 'sortOrder', 'systemTag',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().systemTag == false &&
+                       isValidTag(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(tagId) &&
+                       isValidTag(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().systemTag == existing().systemTag &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'colorIndex', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'sortOrder', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(tagId);
+    }
+  }
+}

@@ -1,0 +1,84 @@
+<resources>
+    <string name="app_name">Acordes Alabanza</string>
+    <string name="cd_worship_hero">Ilustración de atril con partitura de acordes y guitarra acústica</string>
+
+    <!-- Auth Screen -->
+    <string name="auth_badge">Para agrupaciones de alabanza</string>
+    <string name="auth_headline">Tus acordes por compases, siempre en el tono exacto</string>
+    <string name="auth_subtitle">Cambia de tono al instante conservando barras, tiempos (3t), bajos invertidos y notas de sección.</string>
+    <string name="auth_feature_transpose_title">Transposición inteligente por compás</string>
+    <string name="auth_feature_transpose_desc">Reconoce A/C#, D#dis, Gsus4, F#m7(2t) y todas las alteraciones sin dañar tus encabezados.</string>
+    <string name="auth_feature_notation_title">Respeta tu formato con barras | y *secciones*</string>
+    <string name="auth_feature_notation_desc">Vista de atril clara para ensayo y escenario con control de tamaño y pantalla activa.</string>
+    <string name="auth_feature_cloud_title">Tu repertorio respaldado en la nube</string>
+    <string name="auth_feature_cloud_desc">Guarda nuevas canciones y recuerda el tono de tu equipo en cualquier dispositivo.</string>
+    <string name="auth_google_button">Iniciar sesión con Google</string>
+    <string name="auth_checking_session">Verificando sesión…</string>
+    <string name="auth_signing_in">Conectando con Google…</string>
+
+    <!-- Navigation & Top Bar -->
+    <string name="nav_library">Repertorio</string>
+    <string name="nav_quick_transpose">Transpositor</string>
+    <string name="action_new_song">Nueva canción</string>
+    <string name="action_sign_out">Cerrar sesión</string>
+    <string name="action_back">Volver</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_copy">Copiar acordes</string>
+    <string name="action_share">Compartir</string>
+    <string name="action_favorite">Marcar favorita</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">Repertorio</string>
+    <string name="library_search_hint">Buscar por título, artista o tono…</string>
+    <string name="library_filter_all">Todas</string>
+    <string name="library_filter_favorites">Favoritas</string>
+    <string name="library_empty_title">Tu repertorio está listo</string>
+    <string name="library_empty_subtitle">Agrega tu primera canción o importa la plantilla con tu formato de barras y tiempos para probar la transposición al instante.</string>
+    <string name="library_import_sample">Cargar canción de ejemplo (Marcos Witt)</string>
+    <string name="library_add_first">Agregar canción nueva</string>
+    <string name="library_no_results">No hay canciones que coincidan con tu búsqueda.</string>
+    <string name="library_error_retry">Reintentar</string>
+    <string name="delete_dialog_title">Eliminar canción</string>
+    <string name="delete_dialog_body">¿Seguro que deseas eliminar "%1$s" de tu repertorio? Esta acción no se puede deshacer.</string>
+
+    <!-- Song Detail & Transposer -->
+    <string name="transpose_key_label">Tono</string>
+    <string name="transpose_original_label">Original: %1$s</string>
+    <string name="transpose_reset">Original (0)</string>
+    <string name="transpose_semitone_down">Bajar medio tono</string>
+    <string name="transpose_semitone_up">Subir medio tono</string>
+    <string name="transpose_spelling_label">Alteraciones</string>
+    <string name="transpose_capo_prefix">Capo</string>
+    <string name="stage_keep_screen_on">Pantalla activa</string>
+    <string name="stage_font_smaller">Reducir tamaño de acordes</string>
+    <string name="stage_font_larger">Aumentar tamaño de acordes</string>
+    <string name="stage_view_formatted">Atril</string>
+    <string name="stage_view_raw">Texto</string>
+    <string name="copied_to_clipboard">Acordes transpuestos copiados al portapapeles</string>
+
+    <!-- Editor Screen -->
+    <string name="editor_new_title">Nueva canción</string>
+    <string name="editor_edit_title">Editar canción</string>
+    <string name="editor_field_title">Título de la canción</string>
+    <string name="editor_field_artist">Autor / Ministerio (opcional)</string>
+    <string name="editor_field_key">Tono original</string>
+    <string name="editor_field_timesig">Compás (ej. 4/4)</string>
+    <string name="editor_field_tempo">BPM (opcional)</string>
+    <string name="editor_field_content">Acordes y secciones</string>
+    <string name="editor_content_hint">*Intro*\nA | Gsus4 | D | Esus4 E |\n\n*Verso 1*\nA | F#m | D | Esus4 E |</string>
+    <string name="editor_detect_header">Detectar datos del encabezado</string>
+    <string name="editor_load_template">Cargar ejemplo</string>
+    <string name="editor_preview_tab">Vista previa</string>
+    <string name="editor_write_tab">Escribir</string>
+
+    <!-- Quick Transposer -->
+    <string name="quick_title">Transpositor rápido</string>
+    <string name="quick_subtitle">Pega acordes aquí para cambiarles el tono al instante o guardarlos en tu repertorio.</string>
+    <string name="quick_save_to_library">Guardar en repertorio</string>
+    <string name="quick_paste">Pegar</string>
+    <string name="quick_clear">Limpiar</string>
+    <string name="quick_load_sample">Ejemplo</string>
+</resources>
