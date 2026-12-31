@@ -44,7 +44,9 @@ class SongEditorViewModel(
     private val repository: RepertoireRepository,
     private val editingSongId: String? = null,
     initialContent: String? = null,
-    initialKey: String? = null
+    initialKey: String? = null,
+    private val initialKeyIsAuthoritative: Boolean = false,
+    initialTagId: String? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -55,7 +57,12 @@ class SongEditorViewModel(
                 text = initialContent ?: "",
                 selection = TextRange((initialContent ?: "").length)
             ),
-            originalKey = initialKey ?: "A"
+            originalKey = initialKey ?: "A",
+            selectedTagIds = if (editingSongId == null && !initialTagId.isNullOrBlank()) {
+                setOf(initialTagId)
+            } else {
+                emptySet()
+            }
         )
     )
     val uiState: StateFlow<SongEditorUiState> = _uiState.asStateFlow()
@@ -74,7 +81,7 @@ class SongEditorViewModel(
         if (editingSongId != null) {
             loadExistingSong(editingSongId)
         } else if (!initialContent.isNullOrBlank()) {
-            detectHeaderFromContent()
+            detectHeaderFromContent(preserveExistingKey = initialKeyIsAuthoritative && !initialKey.isNullOrBlank())
         }
     }
 
@@ -205,25 +212,32 @@ class SongEditorViewModel(
         )
     }
 
-    fun detectHeaderFromContent(): Boolean {
+    fun detectHeaderFromContent(preserveExistingKey: Boolean = false): Boolean {
         val extracted = ChordTransposer.extractMetadataFromPaste(_uiState.value.contentValue.text)
         if (extracted == null) {
-            _uiState.value = _uiState.value.copy(
-                noticeMessage = "No se encontró encabezado tipo \"# Título. Tono 4/4\" o \"*Título. Tono 4/4*\"."
-            )
+            if (!preserveExistingKey) {
+                _uiState.value = _uiState.value.copy(
+                    noticeMessage = "No se encontró encabezado tipo \"# Título. Tono 4/4\" o \"*Título. Tono 4/4*\"."
+                )
+            }
             return false
         }
         pushUndo(_uiState.value.contentValue)
         val body = extracted.bodyWithoutHeader.take(25000)
+        val effectiveKey = if (preserveExistingKey && _uiState.value.originalKey.isNotBlank()) {
+            _uiState.value.originalKey
+        } else {
+            extracted.originalKey.take(10)
+        }
         _uiState.value = _uiState.value.copy(
             title = _uiState.value.title.ifBlank { extracted.title }.take(150),
             artist = _uiState.value.artist.ifBlank { extracted.artist }.take(120),
-            originalKey = extracted.originalKey.take(10),
+            originalKey = effectiveKey,
             timeSignature = extracted.timeSignature.take(12),
             contentValue = TextFieldValue(text = body, selection = TextRange(body.length)),
             canUndo = undoStack.isNotEmpty(),
             errorMessage = null,
-            noticeMessage = "Encabezado detectado: ${extracted.originalKey} ${extracted.timeSignature}"
+            noticeMessage = "Encabezado detectado: $effectiveKey ${extracted.timeSignature}"
         )
         return true
     }

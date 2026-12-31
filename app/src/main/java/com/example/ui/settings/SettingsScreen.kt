@@ -27,9 +27,12 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -70,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.backup.BackupImportPreview
 import com.example.data.backup.BackupManager
 import com.example.data.backup.ImportMode
+import com.example.data.backup.PlainTextLibraryIO
 import com.example.data.local.AppSettings
 import com.example.data.local.ThemeMode
 import com.example.ui.components.OfflineModeBanner
@@ -84,6 +88,7 @@ fun SettingsScreen(
     userEmail: String?,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
+    onOpenEvents: () -> Unit,
     onRequestSignIn: () -> Unit,
     onConfirmSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -91,6 +96,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val songs by viewModel.songs.collectAsStateWithLifecycle()
     val tags by viewModel.tags.collectAsStateWithLifecycle()
+    val events by viewModel.events.collectAsStateWithLifecycle()
     val importPreview by viewModel.importPreview.collectAsStateWithLifecycle()
     val importError by viewModel.importError.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -125,6 +131,30 @@ fun SettingsScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.importPlainTextSongsFromUris(context, uris)
+        }
+    }
+
+    val exportMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportAllMarkdownToUri(context, uri)
+        }
+    }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportLibraryZipToUri(context, uri)
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importLibraryZipFromUri(context, uri)
         }
     }
 
@@ -228,18 +258,99 @@ fun SettingsScreen(
                     )
                 }
 
+                // Section: Eventos
+                SettingsSectionCard(title = "Eventos") {
+                    ListItem(
+                        headlineContent = { Text("Gestionar eventos") },
+                        supportingContent = {
+                            val count = events.size
+                            val summary = if (count == 0) {
+                                "Canciones y tonos independientes del cancionero"
+                            } else {
+                                "$count ${if (count == 1) "evento guardado" else "eventos guardados"} · Tonos independientes"
+                            }
+                            Text(summary)
+                        },
+                        leadingContent = {
+                            Icon(Icons.Rounded.Event, contentDescription = null)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable(onClick = onOpenEvents)
+                            .testTag("settings_manage_events_item")
+                    )
+                }
+
                 // Section: Datos
                 SettingsSectionCard(title = "Datos") {
                     ListItem(
-                        headlineContent = { Text("Exportar copia de seguridad (JSON)") },
+                        headlineContent = { Text("Exportar repertorio en carpetas (.zip de .md)") },
                         supportingContent = {
-                            Text("${songs.size} canciones · ${tags.size} etiquetas")
+                            Text("Un archivo .md por canción organizado en carpetas")
                         },
                         leadingContent = {
-                            Icon(Icons.Rounded.Download, contentDescription = null)
+                            Icon(Icons.Rounded.FolderZip, contentDescription = null)
                         },
                         trailingContent = {
                             if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable(enabled = !isBusy && songs.isNotEmpty()) {
+                                exportZipLauncher.launch(PlainTextLibraryIO.suggestedZipFilename())
+                            }
+                            .testTag("settings_export_zip_item")
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(
+                        headlineContent = { Text("Exportar todo en un archivo (.md)") },
+                        supportingContent = { Text("Todas las canciones en texto plano separadas por ---") },
+                        leadingContent = {
+                            Icon(Icons.Rounded.TextSnippet, contentDescription = null)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable(enabled = !isBusy && songs.isNotEmpty()) {
+                                exportMarkdownLauncher.launch(PlainTextLibraryIO.suggestedMarkdownFilename())
+                            }
+                            .testTag("settings_export_markdown_item")
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(
+                        headlineContent = { Text("Importar carpeta de canciones (.zip)") },
+                        supportingContent = { Text("Crea carpetas automáticamente desde los subdirectorios") },
+                        leadingContent = {
+                            Icon(Icons.Rounded.FolderZip, contentDescription = null)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable(enabled = !isBusy) {
+                                importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                            }
+                            .testTag("settings_import_zip_item")
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(
+                        headlineContent = { Text("Importar canciones en texto plano (.md / .txt)") },
+                        supportingContent = { Text("Uno o varios archivos; también admite múltiples canciones por archivo") },
+                        leadingContent = {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .clickable(enabled = !isBusy) {
+                                importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                            }
+                            .testTag("settings_import_plaintext_item")
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(
+                        headlineContent = { Text("Exportar copia de seguridad (JSON)") },
+                        supportingContent = {
+                            Text("${songs.size} canciones · ${tags.size} carpetas")
+                        },
+                        leadingContent = {
+                            Icon(Icons.Rounded.Download, contentDescription = null)
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier
@@ -261,20 +372,6 @@ fun SettingsScreen(
                                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             }
                             .testTag("settings_import_item")
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    ListItem(
-                        headlineContent = { Text("Importar canciones en texto plano (.md / .txt)") },
-                        supportingContent = { Text("Selecciona uno o varios archivos Markdown/TXT con acordes") },
-                        leadingContent = {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null)
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier
-                            .clickable(enabled = !isBusy) {
-                                importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
-                            }
-                            .testTag("settings_import_plaintext_item")
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ListItem(

@@ -29,13 +29,17 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Label
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -69,12 +73,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.lan.LocalSessionManager
+import com.example.data.lan.LocalSessionRole
 import com.example.data.model.Song
 import com.example.data.model.Tag
 import com.example.domain.chord.AccidentalSpelling
 import com.example.domain.chord.ChordTransposer
 import com.example.ui.components.AssignTagsDialog
 import com.example.ui.components.ChordChartView
+import com.example.ui.components.SingerKeysDialog
 import com.example.ui.components.TagPill
 import com.example.ui.components.TranspositionControlCard
 import com.example.ui.state.UiState
@@ -87,6 +94,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SongDetailScreen(
     viewModel: SongDetailViewModel,
+    knownSingerNames: List<String> = emptyList(),
     onBack: () -> Unit,
     onEditSong: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -99,14 +107,23 @@ fun SongDetailScreen(
     val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
     val rawViewMode by viewModel.rawViewMode.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val transpositionSaveError by viewModel.transpositionSaveError.collectAsStateWithLifecycle()
+    val lanState by LocalSessionManager.state.collectAsStateWithLifecycle()
 
     var showTagsDialog by remember { mutableStateOf(false) }
+    var showSingerKeysDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val copiedMessage = stringResource(R.string.copied_to_clipboard)
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.flushPendingTransposition()
+        }
+    }
 
     DisposableEffect(keepScreenOn, context) {
         val window = (context as? Activity)?.window
@@ -130,6 +147,21 @@ fun SongDetailScreen(
     val currentSong = (songState as? UiState.Success)?.data
     LaunchedEffect(currentSong?.id) {
         currentSong?.let { viewModel.syncInitialTransposition(it) }
+    }
+    LaunchedEffect(
+        currentSong?.id,
+        currentSong?.content,
+        semitones,
+        spelling,
+        lanState.role,
+        lanState.autoBroadcastDetailSong
+    ) {
+        if (currentSong != null &&
+            lanState.role == LocalSessionRole.MODERATOR &&
+            lanState.autoBroadcastDetailSong
+        ) {
+            LocalSessionManager.broadcastSong(currentSong, semitones, spelling)
+        }
     }
 
     val exportMdLauncher = rememberLauncherForActivityResult(
@@ -331,15 +363,34 @@ fun SongDetailScreen(
                         SongStageBody(
                             song = song,
                             assignedTags = assignedTags,
+                            eventBannerName = viewModel.eventBannerName,
                             semitones = semitones,
                             spelling = spelling,
                             fontScale = fontScale,
                             keepScreenOn = keepScreenOn,
                             rawViewMode = rawViewMode,
+                            transpositionSaveError = transpositionSaveError,
+                            isModeratorActive = lanState.role == LocalSessionRole.MODERATOR,
+                            connectedLanReaders = lanState.connectedClients,
+                            isBroadcastingThisSong = lanState.moderatorActiveSong?.id == song.id,
+                            onBroadcastNow = {
+                                LocalSessionManager.broadcastSong(song, semitones, spelling)
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Transmitiendo \"${song.title}\" en vivo.")
+                                }
+                            },
+                            onRetrySaveTransposition = viewModel::retrySaveTransposition,
                             onStepSemitones = viewModel::stepSemitones,
                             onSelectTargetKey = { target ->
                                 viewModel.setTargetKey(song.originalKey, target)
                             },
+                            onSelectSingerKey = { singer, targetKey ->
+                                viewModel.setTargetKey(song.originalKey, targetKey, singerName = singer)
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Tono ajustado para $singer ($targetKey)")
+                                }
+                            },
+                            onManageSingerKeys = { showSingerKeysDialog = true },
                             onSelectSpelling = viewModel::setSpelling,
                             onReset = viewModel::resetTransposition,
                             onAdjustFont = viewModel::adjustFontScale,
@@ -364,6 +415,21 @@ fun SongDetailScreen(
             }
         )
     }
+
+    if (showSingerKeysDialog && currentSong != null) {
+        val currentKey = ChordTransposer.transposeKeyName(currentSong.originalKey, semitones, spelling)
+        SingerKeysDialog(
+            songTitle = currentSong.title,
+            currentKey = currentKey,
+            initialSingerKeys = currentSong.singerKeys,
+            knownSingerNames = knownSingerNames,
+            onSave = { updatedMap ->
+                viewModel.setSongSingerKeys(updatedMap)
+                showSingerKeysDialog = false
+            },
+            onDismiss = { showSingerKeysDialog = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -371,13 +437,22 @@ fun SongDetailScreen(
 private fun SongStageBody(
     song: Song,
     assignedTags: List<Tag>,
+    eventBannerName: String?,
     semitones: Int,
     spelling: AccidentalSpelling,
     fontScale: Float,
     keepScreenOn: Boolean,
     rawViewMode: Boolean,
+    transpositionSaveError: String?,
+    isModeratorActive: Boolean,
+    connectedLanReaders: Int,
+    isBroadcastingThisSong: Boolean,
+    onBroadcastNow: () -> Unit,
+    onRetrySaveTransposition: () -> Unit,
     onStepSemitones: (Int) -> Unit,
     onSelectTargetKey: (String) -> Unit,
+    onSelectSingerKey: (String, String) -> Unit,
+    onManageSingerKeys: () -> Unit,
     onSelectSpelling: (AccidentalSpelling) -> Unit,
     onReset: () -> Unit,
     onAdjustFont: (Float) -> Unit,
@@ -391,6 +466,9 @@ private fun SongStageBody(
             originalKey = song.originalKey,
             spelling = spelling
         )
+    }
+    val currentKeyName = remember(song.originalKey, semitones, spelling) {
+        ChordTransposer.transposeKeyName(song.originalKey, semitones, spelling)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -408,6 +486,16 @@ private fun SongStageBody(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (eventBannerName != null) {
+                        EventIsolationBanner(eventName = eventBannerName)
+                    }
+                    if (isModeratorActive) {
+                        ModeratorBroadcastBanner(
+                            connectedReaders = connectedLanReaders,
+                            isBroadcastingThisSong = isBroadcastingThisSong,
+                            onBroadcastNow = onBroadcastNow
+                        )
+                    }
                     if (assignedTags.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -416,6 +504,12 @@ private fun SongStageBody(
                             assignedTags.forEach { TagPill(tag = it) }
                         }
                     }
+                    SingerKeysBar(
+                        singerKeys = song.sortedSingerKeys(),
+                        currentKey = currentKeyName,
+                        onSelectSingerKey = onSelectSingerKey,
+                        onManageSingerKeys = onManageSingerKeys
+                    )
                     TranspositionControlCard(
                         originalKey = song.originalKey,
                         semitones = semitones,
@@ -425,6 +519,12 @@ private fun SongStageBody(
                         onSelectSpelling = onSelectSpelling,
                         onReset = onReset
                     )
+                    if (transpositionSaveError != null) {
+                        TranspositionSaveErrorBanner(
+                            message = transpositionSaveError,
+                            onRetry = onRetrySaveTransposition
+                        )
+                    }
                     StageDisplayControls(
                         fontScale = fontScale,
                         keepScreenOn = keepScreenOn,
@@ -459,6 +559,16 @@ private fun SongStageBody(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (eventBannerName != null) {
+                    EventIsolationBanner(eventName = eventBannerName)
+                }
+                if (isModeratorActive) {
+                    ModeratorBroadcastBanner(
+                        connectedReaders = connectedLanReaders,
+                        isBroadcastingThisSong = isBroadcastingThisSong,
+                        onBroadcastNow = onBroadcastNow
+                    )
+                }
                 if (assignedTags.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -467,6 +577,12 @@ private fun SongStageBody(
                         assignedTags.forEach { TagPill(tag = it) }
                     }
                 }
+                SingerKeysBar(
+                    singerKeys = song.sortedSingerKeys(),
+                    currentKey = currentKeyName,
+                    onSelectSingerKey = onSelectSingerKey,
+                    onManageSingerKeys = onManageSingerKeys
+                )
                 TranspositionControlCard(
                     originalKey = song.originalKey,
                     semitones = semitones,
@@ -476,6 +592,12 @@ private fun SongStageBody(
                     onSelectSpelling = onSelectSpelling,
                     onReset = onReset
                 )
+                if (transpositionSaveError != null) {
+                    TranspositionSaveErrorBanner(
+                        message = transpositionSaveError,
+                        onRetry = onRetrySaveTransposition
+                    )
+                }
                 StageDisplayControls(
                     fontScale = fontScale,
                     keepScreenOn = keepScreenOn,
@@ -616,6 +738,167 @@ private fun ChartSurfaceContent(
             spelling = spelling,
             fontScale = fontScale,
             modifier = Modifier.testTag("formatted_chord_chart")
+        )
+    }
+}
+
+@Composable
+private fun TranspositionSaveErrorBanner(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("transposition_save_error_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            androidx.compose.material3.TextButton(
+                onClick = onRetry,
+                modifier = Modifier.testTag("retry_save_transposition_button")
+            ) {
+                Text("Reintentar", color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventIsolationBanner(eventName: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("detail_event_isolation_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Event,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Evento: $eventName · Tono independiente (no cambia el cancionero)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeratorBroadcastBanner(
+    connectedReaders: Int,
+    isBroadcastingThisSong: Boolean,
+    onBroadcastNow: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WifiTethering,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    text = if (isBroadcastingThisSong) {
+                        "En vivo · $connectedReaders ${if (connectedReaders == 1) "lector" else "lectores"}"
+                    } else {
+                        "Sala Wi-Fi activa · $connectedReaders ${if (connectedReaders == 1) "lector" else "lectores"}"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+            androidx.compose.material3.TextButton(
+                onClick = onBroadcastNow,
+                modifier = Modifier.testTag("detail_broadcast_now_button")
+            ) {
+                Text(if (isBroadcastingThisSong) "Actualizar" else "Enviar en vivo")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SingerKeysBar(
+    singerKeys: List<Pair<String, String>>,
+    currentKey: String,
+    onSelectSingerKey: (singer: String, keyName: String) -> Unit,
+    onManageSingerKeys: () -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        singerKeys.forEach { (singer, keyName) ->
+            val isActive = currentKey.equals(keyName, ignoreCase = true)
+            FilterChip(
+                selected = isActive,
+                onClick = { onSelectSingerKey(singer, keyName) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text("$singer · $keyName")
+                },
+                modifier = Modifier.testTag("singer_key_chip_${singer.lowercase()}")
+            )
+        }
+        AssistChip(
+            onClick = onManageSingerKeys,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            label = {
+                Text(if (singerKeys.isEmpty()) "+ Cantante" else "Editar tonos")
+            },
+            modifier = Modifier.testTag("manage_singer_keys_chip")
         )
     }
 }

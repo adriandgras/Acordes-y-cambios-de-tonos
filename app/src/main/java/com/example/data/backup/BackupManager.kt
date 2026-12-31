@@ -1,7 +1,9 @@
 package com.example.data.backup
 
+import com.example.data.model.EventSongItem
 import com.example.data.model.Song
 import com.example.data.model.Tag
+import com.example.data.model.WorshipEvent
 import com.example.domain.chord.AccidentalSpelling
 import com.google.firebase.Timestamp
 import org.json.JSONArray
@@ -17,7 +19,8 @@ data class BackupPayload(
     val version: Int,
     val exportedAt: String,
     val songs: List<Song>,
-    val tags: List<Tag>
+    val tags: List<Tag>,
+    val events: List<WorshipEvent> = emptyList()
 )
 
 data class BackupImportPreview(
@@ -47,7 +50,12 @@ object BackupManager {
         return "backup-${df.format(now)}.json"
     }
 
-    fun exportToJson(songs: List<Song>, tags: List<Tag>, now: Date = Date()): String {
+    fun exportToJson(
+        songs: List<Song>,
+        tags: List<Tag>,
+        events: List<WorshipEvent> = emptyList(),
+        now: Date = Date()
+    ): String {
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -81,6 +89,34 @@ object BackupManager {
                     put("spellingPreference", song.spellingPreference)
                     put("favorite", song.favorite || song.hasTag(Tag.FAVORITES_ID))
                     put("tagIds", JSONArray(song.effectiveTagIds().toList()))
+                    put("singerKeys", JSONObject(song.singerKeys))
+                }
+            )
+        }
+
+        val eventsArray = JSONArray()
+        events.forEach { event ->
+            val itemsArray = JSONArray()
+            event.sortedItems().forEach { item ->
+                itemsArray.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("songId", item.songId)
+                        put("targetKey", item.targetKey)
+                        put("semitones", item.semitones)
+                        put("spellingPreference", item.resolvedSpelling().name)
+                        put("singerName", item.singerName)
+                        put("sortOrder", item.sortOrder)
+                    }
+                )
+            }
+            eventsArray.put(
+                JSONObject().apply {
+                    put("id", event.id)
+                    put("name", event.name)
+                    put("dateText", event.dateText)
+                    put("notes", event.notes)
+                    put("items", itemsArray)
                 }
             )
         }
@@ -91,6 +127,9 @@ object BackupManager {
             put("exportedAt", isoFormat.format(now))
             put("tags", tagsArray)
             put("songs", songsArray)
+            if (eventsArray.length() > 0) {
+                put("events", eventsArray)
+            }
         }.toString(2)
     }
 
@@ -182,6 +221,18 @@ object BackupManager {
                 "imp_${UUID.randomUUID().toString().replace("-", "").take(14)}"
             }
 
+            val singerObj = obj.optJSONObject("singerKeys")
+            val parsedSingerKeys = buildMap {
+                if (singerObj != null) {
+                    val keys = singerObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next().trim().take(Song.MAX_SINGER_NAME_LENGTH)
+                        val v = singerObj.optString(k).trim().take(10)
+                        if (k.isNotEmpty() && v.isNotEmpty()) put(k, v)
+                    }
+                }
+            }.entries.take(Song.MAX_SINGER_KEYS).associate { it.key to it.value }
+
             parsedSongs.add(
                 Song(
                     id = rawId,
@@ -195,10 +246,60 @@ object BackupManager {
                     spellingPreference = spelling.name,
                     favorite = isFavorite,
                     tagIds = tagIds.distinct().take(Tag.MAX_TAGS_PER_SONG),
+                    singerKeys = parsedSingerKeys,
                     createdAt = now,
                     updatedAt = now
                 )
             )
+        }
+
+        val parsedEvents = mutableListOf<WorshipEvent>()
+        val eventsArray = root.optJSONArray("events")
+        if (eventsArray != null) {
+            for (i in 0 until eventsArray.length()) {
+                val obj = eventsArray.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim().take(WorshipEvent.MAX_NAME_LENGTH)
+                if (name.isEmpty()) continue
+                val itemsArr = obj.optJSONArray("items")
+                val parsedItems = buildList {
+                    if (itemsArr != null) {
+                        for (j in 0 until itemsArr.length()) {
+                            val itObj = itemsArr.optJSONObject(j) ?: continue
+                            val songId = itObj.optString("songId").trim()
+                            if (songId.isEmpty()) continue
+                            val rawSpelling = itObj.optString("spellingPreference", AccidentalSpelling.AUTO.name)
+                            val spelling = AccidentalSpelling.entries.firstOrNull { it.name == rawSpelling }
+                                ?: AccidentalSpelling.AUTO
+                            add(
+                                EventSongItem(
+                                    id = itObj.optString("id").trim().ifEmpty {
+                                        "itm_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                                    },
+                                    songId = songId,
+                                    targetKey = itObj.optString("targetKey", "C").trim().ifEmpty { "C" }.take(10),
+                                    semitones = itObj.optLong("semitones", 0L).coerceIn(-11L, 11L),
+                                    spellingPreference = spelling.name,
+                                    singerName = itObj.optString("singerName", "").trim().take(Song.MAX_SINGER_NAME_LENGTH),
+                                    sortOrder = itObj.optLong("sortOrder", j.toLong())
+                                )
+                            )
+                        }
+                    }
+                }.take(WorshipEvent.MAX_ITEMS)
+                parsedEvents.add(
+                    WorshipEvent(
+                        id = obj.optString("id").trim().ifEmpty {
+                            "evt_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+                        },
+                        name = name,
+                        dateText = obj.optString("dateText").trim().take(WorshipEvent.MAX_DATE_LENGTH),
+                        notes = obj.optString("notes").trim().take(WorshipEvent.MAX_NOTES_LENGTH),
+                        items = parsedItems,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
         }
 
         return BackupParseResult.Success(
@@ -206,7 +307,8 @@ object BackupManager {
                 version = version,
                 exportedAt = root.optString("exportedAt", ""),
                 songs = parsedSongs,
-                tags = parsedTags
+                tags = parsedTags,
+                events = parsedEvents
             )
         )
     }

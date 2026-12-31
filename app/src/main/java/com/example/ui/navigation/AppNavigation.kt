@@ -11,9 +11,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -41,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -55,19 +58,28 @@ import com.example.auth.AuthScreen
 import com.example.auth.signOut
 import com.example.data.backup.BackupPayload
 import com.example.data.backup.ImportMode
+import com.example.data.lan.LocalSessionManager
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.LocalRepertoireStore
 import com.example.data.local.ThemeMode
 import com.example.data.repository.FirestoreRepertoireRepository
+import com.example.data.repository.OfflineMigrationCoordinator
+import com.example.data.repository.OfflineMigrationResult
 import com.example.data.repository.OfflineRepertoireRepository
 import com.example.data.repository.RepertoireRepository
+import com.example.ui.detail.EventKeyOverride
 import com.example.ui.detail.SongDetailScreen
 import com.example.ui.detail.SongDetailViewModel
 import com.example.ui.editor.SongEditorScreen
 import com.example.ui.editor.SongEditorViewModel
+import com.example.ui.events.EventDetailScreen
+import com.example.ui.events.EventsScreen
+import com.example.ui.events.EventsViewModel
 import com.example.ui.library.SongLibraryScreen
+import com.example.domain.chord.AccidentalSpelling
 import com.example.ui.library.SongLibraryViewModel
+import com.example.ui.live.LocalWifiScreen
 import com.example.ui.quick.QuickTransposeScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
@@ -79,7 +91,11 @@ import kotlinx.coroutines.launch
 
 const val ROUTE_LIBRARY = "library"
 const val ROUTE_QUICK_TRANSPOSE = "quick_transpose"
+const val ROUTE_LOCAL_WIFI = "local_wifi"
 const val ROUTE_SETTINGS = "settings"
+const val ROUTE_EVENTS = "events"
+const val ROUTE_EVENT_DETAIL = "event_detail/{eventId}"
+const val ROUTE_EVENT_SONG_DETAIL = "event_song_detail/{eventId}/{itemId}/{songId}"
 const val ROUTE_SONG_DETAIL = "song_detail/{songId}"
 const val ROUTE_SONG_EDITOR = "song_editor?songId={songId}"
 
@@ -129,9 +145,13 @@ fun AppNavigation(
                 val scope = rememberCoroutineScope()
                 var showMigrateDialog by remember(uid) { mutableStateOf(false) }
                 var isMigrating by remember(uid) { mutableStateOf(false) }
+                var migrationError by remember(uid) { mutableStateOf<String?>(null) }
+                var migrationSummaryText by remember(uid) { mutableStateOf<String?>(null) }
 
                 LaunchedEffect(uid) {
                     if (localStore.hasLocalData()) {
+                        migrationError = null
+                        migrationSummaryText = null
                         showMigrateDialog = true
                     }
                 }
@@ -151,54 +171,77 @@ fun AppNavigation(
                 )
 
                 if (showMigrateDialog) {
-                    val localSongs = remember { localStore.snapshotSongs() }
-                    val localTags = remember { localStore.snapshotTags() }
+                    val localSongs = remember(showMigrateDialog) { localStore.snapshotSongs() }
+                    val localTags = remember(showMigrateDialog) { localStore.snapshotTags() }
+                    val accountLabel = user.email ?: uid
                     AlertDialog(
                         onDismissRequest = { if (!isMigrating) showMigrateDialog = false },
-                        title = { Text("¿Migrar datos locales?") },
+                        title = {
+                            Text(
+                                when {
+                                    migrationSummaryText != null -> "Migración completada"
+                                    migrationError != null -> "Error en la migración"
+                                    else -> "¿Migrar datos locales?"
+                                }
+                            )
+                        },
                         text = {
                             Text(
-                                "Encontramos ${localSongs.size} canciones y ${localTags.size} etiquetas guardadas en modo offline. ¿Quieres copiarlas a tu cuenta en la nube?"
+                                when {
+                                    migrationSummaryText != null -> migrationSummaryText!!
+                                    migrationError != null -> migrationError!!
+                                    else -> "Encontramos ${localSongs.size} canciones y ${localTags.size} etiquetas guardadas en modo offline. ¿Quieres copiarlas a tu cuenta ($accountLabel)? No se borrarán los datos locales hasta confirmar la copia."
+                                }
                             )
                         },
                         dismissButton = {
-                            TextButton(
-                                enabled = !isMigrating,
-                                onClick = { showMigrateDialog = false }
-                            ) {
-                                Text("Ahora no")
+                            if (migrationSummaryText == null) {
+                                TextButton(
+                                    enabled = !isMigrating,
+                                    onClick = { showMigrateDialog = false }
+                                ) {
+                                    Text(if (migrationError != null) "Cerrar (conservar locales)" else "Ahora no")
+                                }
                             }
                         },
                         confirmButton = {
-                            Button(
-                                enabled = !isMigrating,
-                                onClick = {
-                                    isMigrating = true
-                                    scope.launch {
-                                        val existingSongs = runCatching { repo.observeSongs().first() }.getOrDefault(emptyList())
-                                        val existingTags = runCatching { repo.observeTags().first() }.getOrDefault(emptyList())
-                                        val payload = BackupPayload(
-                                            version = 1,
-                                            exportedAt = "",
-                                            songs = localSongs,
-                                            tags = localTags
-                                        )
-                                        val res = repo.applyBackupImport(
-                                            payload = payload,
-                                            mode = ImportMode.MERGE,
-                                            currentSongs = existingSongs,
-                                            currentTags = existingTags
-                                        )
-                                        if (res.isSuccess) {
-                                            localStore.clearAll()
+                            if (migrationSummaryText != null) {
+                                Button(onClick = { showMigrateDialog = false }) {
+                                    Text("Listo")
+                                }
+                            } else {
+                                Button(
+                                    enabled = !isMigrating,
+                                    onClick = {
+                                        isMigrating = true
+                                        migrationError = null
+                                        scope.launch {
+                                            when (val result = OfflineMigrationCoordinator.migrate(localStore, repo)) {
+                                                is OfflineMigrationResult.NothingToMigrate -> {
+                                                    showMigrateDialog = false
+                                                }
+                                                is OfflineMigrationResult.Success -> {
+                                                    val s = result.summary
+                                                    migrationSummaryText =
+                                                        "Se migraron ${s.songsAdded} canciones (${s.songsSkipped} omitidas por duplicado) y ${s.tagsAdded} etiquetas a $accountLabel."
+                                                }
+                                                is OfflineMigrationResult.Error -> {
+                                                    migrationError = result.messageEs
+                                                }
+                                            }
+                                            isMigrating = false
                                         }
-                                        isMigrating = false
-                                        showMigrateDialog = false
-                                    }
-                                },
-                                modifier = Modifier.testTag("confirm_migrate_local_button")
-                            ) {
-                                Text(if (isMigrating) "Migrando…" else "Migrar a la nube")
+                                    },
+                                    modifier = Modifier.testTag("confirm_migrate_local_button")
+                                ) {
+                                    Text(
+                                        when {
+                                            isMigrating -> "Migrando…"
+                                            migrationError != null -> "Reintentar"
+                                            else -> "Migrar a la nube"
+                                        }
+                                    )
+                                }
                             }
                         }
                     )
@@ -245,11 +288,13 @@ private fun RepertoireNavShell(
 
     var pendingDraftContent by remember { mutableStateOf<String?>(null) }
     var pendingDraftKey by remember { mutableStateOf<String?>(null) }
+    var pendingDraftTagId by remember { mutableStateOf<String?>(null) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val showTopLevelNav = currentRoute == ROUTE_LIBRARY ||
         currentRoute == ROUTE_QUICK_TRANSPOSE ||
+        currentRoute == ROUTE_LOCAL_WIFI ||
         currentRoute == ROUTE_SETTINGS
 
     val libraryViewModel: SongLibraryViewModel = viewModel(
@@ -259,10 +304,24 @@ private fun RepertoireNavShell(
         }
     )
 
+    val librarySongs by libraryViewModel.allSongs.collectAsStateWithLifecycle()
+    val libraryTags by libraryViewModel.tagsState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(librarySongs, libraryTags) {
+        LocalSessionManager.updateLibrarySnapshot(librarySongs, libraryTags)
+    }
+
     val settingsViewModel: SettingsViewModel = viewModel(
         key = "settings_$sessionKey",
         factory = viewModelFactory {
             initializer { SettingsViewModel(repository) }
+        }
+    )
+
+    val eventsViewModel: EventsViewModel = viewModel(
+        key = "events_$sessionKey",
+        factory = viewModelFactory {
+            initializer { EventsViewModel(repository) }
         }
     )
 
@@ -306,6 +365,18 @@ private fun RepertoireNavShell(
                             },
                             label = { Text(stringResource(R.string.nav_quick_transpose)) },
                             modifier = Modifier.testTag("nav_quick_tab")
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == ROUTE_LOCAL_WIFI,
+                            onClick = { navigateTopLevel(ROUTE_LOCAL_WIFI) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_LOCAL_WIFI) Icons.Rounded.WifiTethering else Icons.Outlined.WifiTethering,
+                                    contentDescription = "En vivo"
+                                )
+                            },
+                            label = { Text("En vivo") },
+                            modifier = Modifier.testTag("nav_live_tab")
                         )
                         NavigationBarItem(
                             selected = currentRoute == ROUTE_SETTINGS,
@@ -357,6 +428,18 @@ private fun RepertoireNavShell(
                             modifier = Modifier.testTag("rail_quick_tab")
                         )
                         NavigationRailItem(
+                            selected = currentRoute == ROUTE_LOCAL_WIFI,
+                            onClick = { navigateTopLevel(ROUTE_LOCAL_WIFI) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_LOCAL_WIFI) Icons.Rounded.WifiTethering else Icons.Outlined.WifiTethering,
+                                    contentDescription = "En vivo"
+                                )
+                            },
+                            label = { Text("En vivo") },
+                            modifier = Modifier.testTag("rail_live_tab")
+                        )
+                        NavigationRailItem(
                             selected = currentRoute == ROUTE_SETTINGS,
                             onClick = { navigateTopLevel(ROUTE_SETTINGS) },
                             icon = {
@@ -380,9 +463,10 @@ private fun RepertoireNavShell(
                         SongLibraryScreen(
                             viewModel = libraryViewModel,
                             onOpenSong = { songId -> navController.navigate("song_detail/$songId") },
-                            onCreateSong = {
+                            onCreateSong = { folderId ->
                                 pendingDraftContent = null
                                 pendingDraftKey = null
+                                pendingDraftTagId = folderId
                                 navController.navigate("song_editor")
                             }
                         )
@@ -393,7 +477,32 @@ private fun RepertoireNavShell(
                             onSaveToLibrary = { rawContent, key ->
                                 pendingDraftContent = rawContent
                                 pendingDraftKey = key
+                                pendingDraftTagId = null
                                 navController.navigate("song_editor")
+                            }
+                        )
+                    }
+
+                    composable(ROUTE_LOCAL_WIFI) {
+                        LocalWifiScreen(
+                            songs = librarySongs,
+                            tags = libraryTags,
+                            userDisplayName = userEmail?.substringBefore('@'),
+                            onSaveRemoteSong = { title, artist, originalKey, timeSig, tempoBpm, content ->
+                                scope.launch {
+                                    repository.addSong(
+                                        title = title,
+                                        artist = artist,
+                                        originalKey = originalKey,
+                                        timeSignature = timeSig,
+                                        tempoBpm = tempoBpm,
+                                        content = content,
+                                        preferredSemitones = 0L,
+                                        spellingPreference = AccidentalSpelling.AUTO,
+                                        favorite = false,
+                                        tagIds = emptyList()
+                                    )
+                                }
                             }
                         )
                     }
@@ -405,6 +514,7 @@ private fun RepertoireNavShell(
                             userEmail = userEmail,
                             onSetThemeMode = onSetThemeMode,
                             onSetDynamicColor = onSetDynamicColor,
+                            onOpenEvents = { navController.navigate(ROUTE_EVENTS) },
                             onRequestSignIn = onRequestSignIn,
                             onConfirmSignOut = {
                                 signOut(credentialManager, scope) {
@@ -412,6 +522,101 @@ private fun RepertoireNavShell(
                                 }
                             }
                         )
+                    }
+
+                    composable(ROUTE_EVENTS) {
+                        EventsScreen(
+                            viewModel = eventsViewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenEvent = { eventId -> navController.navigate("event_detail/$eventId") }
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_EVENT_DETAIL,
+                        arguments = listOf(
+                            navArgument("eventId") { type = NavType.StringType }
+                        )
+                    ) { entry ->
+                        val eventId = entry.arguments?.getString("eventId") ?: ""
+                        EventDetailScreen(
+                            viewModel = eventsViewModel,
+                            eventId = eventId,
+                            onBack = { navController.popBackStack() },
+                            onOpenEventSong = { evtId, itemId, songId ->
+                                navController.navigate("event_song_detail/$evtId/$itemId/$songId")
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_EVENT_SONG_DETAIL,
+                        arguments = listOf(
+                            navArgument("eventId") { type = NavType.StringType },
+                            navArgument("itemId") { type = NavType.StringType },
+                            navArgument("songId") { type = NavType.StringType }
+                        )
+                    ) { entry ->
+                        val eventId = entry.arguments?.getString("eventId") ?: ""
+                        val itemId = entry.arguments?.getString("itemId") ?: ""
+                        val songId = entry.arguments?.getString("songId") ?: ""
+                        val allEvents by eventsViewModel.events.collectAsStateWithLifecycle()
+                        val targetEvent = remember(allEvents, eventId) {
+                            allEvents.firstOrNull { it.id == eventId }
+                        }
+                        val targetItem = remember(targetEvent, itemId) {
+                            targetEvent?.items?.firstOrNull { it.id == itemId }
+                        }
+                        val override = remember(targetEvent?.id, targetEvent?.name, targetItem) {
+                            if (targetEvent != null && targetItem != null) {
+                                EventKeyOverride(
+                                    eventId = targetEvent.id,
+                                    eventName = targetEvent.name,
+                                    itemId = targetItem.id,
+                                    initialTargetKey = targetItem.targetKey,
+                                    initialSemitones = targetItem.semitones,
+                                    initialSpelling = targetItem.resolvedSpelling(),
+                                    initialSingerName = targetItem.singerName
+                                )
+                            } else {
+                                null
+                            }
+                        }
+
+                        if (override != null) {
+                            val detailViewModel: SongDetailViewModel = viewModel(
+                                key = "event_detail_${sessionKey}_${eventId}_${itemId}_$songId",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        SongDetailViewModel(
+                                            repository = repository,
+                                            songId = songId,
+                                            eventOverride = override
+                                        )
+                                    }
+                                }
+                            )
+
+                            val knownSingerNames = remember(librarySongs) {
+                                librarySongs.flatMap { it.singerKeys.keys }
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+                                    .distinctBy { it.lowercase() }
+                                    .sortedBy { it.lowercase() }
+                            }
+
+                            SongDetailScreen(
+                                viewModel = detailViewModel,
+                                knownSingerNames = knownSingerNames,
+                                onBack = { navController.popBackStack() },
+                                onEditSong = { id ->
+                                    pendingDraftContent = null
+                                    pendingDraftKey = null
+                                    pendingDraftTagId = null
+                                    navController.navigate("song_editor?songId=$id")
+                                }
+                            )
+                        }
                     }
 
                     composable(
@@ -433,12 +638,22 @@ private fun RepertoireNavShell(
                             }
                         )
 
+                        val knownSingerNames = remember(librarySongs) {
+                            librarySongs.flatMap { it.singerKeys.keys }
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinctBy { it.lowercase() }
+                                .sortedBy { it.lowercase() }
+                        }
+
                         SongDetailScreen(
                             viewModel = detailViewModel,
+                            knownSingerNames = knownSingerNames,
                             onBack = { navController.popBackStack() },
                             onEditSong = { id ->
                                 pendingDraftContent = null
                                 pendingDraftKey = null
+                                pendingDraftTagId = null
                                 navController.navigate("song_editor?songId=$id")
                             }
                         )
@@ -457,9 +672,11 @@ private fun RepertoireNavShell(
                         val editingSongId = entry.arguments?.getString("songId")
                         val initialContent = if (editingSongId == null) pendingDraftContent else null
                         val initialKey = if (editingSongId == null) pendingDraftKey else null
+                        val initialTagId = if (editingSongId == null) pendingDraftTagId else null
+                        val initialKeyIsAuthoritative = editingSongId == null && pendingDraftKey != null
 
                         val editorViewModel: SongEditorViewModel = viewModel(
-                            key = "editor_${sessionKey}_${editingSongId ?: "new"}_${initialContent?.hashCode() ?: 0}",
+                            key = "editor_${sessionKey}_${editingSongId ?: "new"}_${initialContent?.hashCode() ?: 0}_${initialKey ?: ""}_${initialTagId ?: ""}",
                             factory = viewModelFactory {
                                 initializer {
                                     checkNotNull(this[APPLICATION_KEY])
@@ -467,7 +684,9 @@ private fun RepertoireNavShell(
                                         repository = repository,
                                         editingSongId = editingSongId,
                                         initialContent = initialContent,
-                                        initialKey = initialKey
+                                        initialKey = initialKey,
+                                        initialKeyIsAuthoritative = initialKeyIsAuthoritative,
+                                        initialTagId = initialTagId
                                     )
                                 }
                             }
@@ -479,6 +698,7 @@ private fun RepertoireNavShell(
                             onSaved = { savedId ->
                                 pendingDraftContent = null
                                 pendingDraftKey = null
+                                pendingDraftTagId = null
                                 if (editingSongId != null) {
                                     navController.popBackStack()
                                 } else {

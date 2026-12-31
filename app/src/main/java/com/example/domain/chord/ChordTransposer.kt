@@ -98,6 +98,21 @@ object ChordTransposer {
         return normalizeMod12(base + offset)
     }
 
+    /**
+     * Computes the shortest signed semitone distance (-6..6) from [originalKey] to [targetKey],
+     * or null if either key name cannot be parsed.
+     */
+    fun semitoneDistance(originalKey: String, targetKey: String): Int? {
+        val rootRegex = Regex("""^([A-G][#♯b♭]{0,2})""")
+        val origMatch = rootRegex.find(originalKey.trim())?.groupValues?.get(1) ?: return null
+        val targetMatch = rootRegex.find(targetKey.trim())?.groupValues?.get(1) ?: return null
+        val origSemi = parseNoteToSemitone(origMatch.take(1), origMatch.drop(1)) ?: return null
+        val targetSemi = parseNoteToSemitone(targetMatch.take(1), targetMatch.drop(1)) ?: return null
+        var diff = normalizeMod12(targetSemi - origSemi)
+        if (diff > 6) diff -= 12
+        return diff
+    }
+
     fun transposeKeyName(
         originalKey: String,
         semitones: Int,

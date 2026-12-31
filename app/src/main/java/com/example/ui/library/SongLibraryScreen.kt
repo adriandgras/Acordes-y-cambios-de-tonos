@@ -1,10 +1,13 @@
 package com.example.ui.library
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,19 +23,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Label
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,7 +48,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -74,26 +82,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.backup.PlainTextLibraryIO
 import com.example.data.model.Song
 import com.example.data.model.Tag
 import com.example.domain.chord.ChordTransposer
 import com.example.ui.components.AssignTagsDialog
 import com.example.ui.components.M3InteractiveCard
 import com.example.ui.components.OfflineModeBanner
+import com.example.ui.components.SingerKeyPill
+import com.example.ui.components.TagManagerDialog
 import com.example.ui.components.TagPill
 import com.example.ui.state.UiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.tagColorsForIndex
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongLibraryScreen(
     viewModel: SongLibraryViewModel,
     onOpenSong: (String) -> Unit,
-    onCreateSong: () -> Unit,
+    onCreateSong: (initialFolderId: String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val tags by viewModel.tagsState.collectAsStateWithLifecycle()
+    val folders by viewModel.foldersState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalSongCount.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
@@ -102,6 +116,34 @@ fun SongLibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var songPendingDelete by remember { mutableStateOf<Song?>(null) }
     var songPendingTags by remember { mutableStateOf<Song?>(null) }
+    var showFolderManager by remember { mutableStateOf(false) }
+
+    val activeFolder = remember(filterState.openFolderId, folders) {
+        filterState.openFolderId?.let { id -> folders.firstOrNull { it.id == id } }
+    }
+    val isInsideFolder = filterState.openFolderId != null
+
+    val importPlainTextLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importPlainTextFiles(context, uris)
+        }
+    }
+
+    val exportFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        val folder = activeFolder
+        val currentSongs = (uiState as? UiState.Success)?.data ?: emptyList()
+        if (uri != null && folder != null && currentSongs.isNotEmpty()) {
+            viewModel.exportFolderToMarkdownUri(context, uri, currentSongs, folder.name)
+        }
+    }
+
+    BackHandler(enabled = isInsideFolder) {
+        viewModel.openFolder(null)
+    }
 
     val tagsById = remember(tags) {
         buildMap {
@@ -117,35 +159,103 @@ fun SongLibraryScreen(
         }
     }
 
+    val activeSongsCount = (uiState as? UiState.Success)?.data?.size ?: 0
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.library_title),
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        if (totalCount > 0) {
-                            Text(
-                                text = "$totalCount ${if (totalCount == 1) "canción" else "canciones"} · ${filterState.sortOrder.labelEs}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                navigationIcon = {
+                    if (isInsideFolder) {
+                        IconButton(
+                            onClick = { viewModel.openFolder(null) },
+                            modifier = Modifier.testTag("folder_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Volver a carpetas"
                             )
                         }
                     }
                 },
+                title = {
+                    Column {
+                        Text(
+                            text = if (isInsideFolder) {
+                                activeFolder?.name ?: "Carpeta"
+                            } else {
+                                stringResource(R.string.library_title)
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subtitle = if (isInsideFolder) {
+                            "$activeSongsCount ${if (activeSongsCount == 1) "canción" else "canciones"} · ${filterState.sortOrder.labelEs}"
+                        } else if (totalCount > 0) {
+                            "${folders.size} carpetas · $totalCount ${if (totalCount == 1) "canción" else "canciones"}"
+                        } else {
+                            "Organiza tus canciones en carpetas"
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
                 actions = {
                     IconButton(
-                        onClick = viewModel::onCycleSortOrder,
-                        modifier = Modifier.testTag("sort_songs_button")
+                        onClick = {
+                            importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("library_import_plaintext_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = "Ordenar: ${filterState.sortOrder.labelEs}"
+                            imageVector = Icons.Rounded.UploadFile,
+                            contentDescription = "Importar archivos .md / .txt"
                         )
+                    }
+                    if (isInsideFolder) {
+                        if (activeSongsCount > 0 && activeFolder != null) {
+                            IconButton(
+                                onClick = {
+                                    exportFolderLauncher.launch(
+                                        PlainTextLibraryIO.suggestedMarkdownFilename(activeFolder.name)
+                                    )
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("folder_export_md_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Exportar carpeta como .md"
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = viewModel::onCycleSortOrder,
+                            modifier = Modifier.testTag("sort_songs_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "Ordenar: ${filterState.sortOrder.labelEs}"
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { showFolderManager = true },
+                            modifier = Modifier.testTag("manage_folders_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = "Gestionar carpetas"
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -155,7 +265,12 @@ fun SongLibraryScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = onCreateSong,
+                onClick = {
+                    val preselectTag = filterState.openFolderId?.takeIf {
+                        it != LibraryFolderIds.ALL && it != LibraryFolderIds.UNFILED
+                    }
+                    onCreateSong(preselectTag)
+                },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.testTag("add_song_fab")
@@ -176,7 +291,7 @@ fun SongLibraryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 760.dp)
+                    .widthIn(max = 820.dp)
                     .padding(horizontal = 16.dp)
             ) {
                 if (viewModel.isOffline) {
@@ -186,7 +301,15 @@ fun SongLibraryScreen(
                 OutlinedTextField(
                     value = filterState.query,
                     onValueChange = viewModel::onSearchQueryChanged,
-                    placeholder = { Text(stringResource(R.string.library_search_hint)) },
+                    placeholder = {
+                        Text(
+                            if (isInsideFolder) {
+                                "Buscar en ${activeFolder?.name ?: "esta carpeta"}…"
+                            } else {
+                                stringResource(R.string.library_search_hint)
+                            }
+                        )
+                    },
                     leadingIcon = {
                         Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
                     },
@@ -207,61 +330,7 @@ fun SongLibraryScreen(
                         .testTag("search_songs_input")
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Horizontal tag filter strip: Todas, Favoritos, and sorted custom tags
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = filterState.selectedTagId == null,
-                        onClick = { viewModel.onSelectTagFilter(null) },
-                        label = { Text(stringResource(R.string.library_filter_all)) },
-                        modifier = Modifier.testTag("filter_all_chip")
-                    )
-                    FilterChip(
-                        selected = filterState.selectedTagId == Tag.FAVORITES_ID,
-                        onClick = {
-                            val next = if (filterState.selectedTagId == Tag.FAVORITES_ID) null else Tag.FAVORITES_ID
-                            viewModel.onSelectTagFilter(next)
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.library_filter_favorites)) },
-                        modifier = Modifier.testTag("filter_favorites_chip")
-                    )
-                    tags.filterNot { it.systemTag || it.id == Tag.FAVORITES_ID }
-                        .sortedBy { it.sortOrder }
-                        .forEach { tag ->
-                            val isSelected = filterState.selectedTagId == tag.id
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    viewModel.onSelectTagFilter(if (isSelected) null else tag.id)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Label,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(tag.name) },
-                                modifier = Modifier.testTag("filter_tag_${tag.id}")
-                            )
-                        }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 when (val state = uiState) {
                     is UiState.Loading -> {
@@ -291,14 +360,56 @@ fun SongLibraryScreen(
 
                     is UiState.Success -> {
                         val songs = state.data
-                        if (songs.isEmpty() && totalCount == 0) {
-                            EmptySongbookState(
-                                isBusy = isBusy,
-                                onImportSample = {
-                                    viewModel.importSampleSong { newId -> onOpenSong(newId) }
-                                },
-                                onAddSong = onCreateSong
-                            )
+                        val showFoldersRoot = !isInsideFolder && filterState.query.isBlank()
+
+                        if (totalCount == 0 && !isInsideFolder && filterState.query.isBlank()) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 96.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    FolderGridSection(
+                                        folders = folders,
+                                        onOpenFolder = viewModel::openFolder,
+                                        onCreateFolder = { showFolderManager = true }
+                                    )
+                                }
+                                item {
+                                    EmptySongbookState(
+                                        isBusy = isBusy,
+                                        onImportPlainText = {
+                                            importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                                        },
+                                        onImportSample = {
+                                            viewModel.importSampleSong { newId -> onOpenSong(newId) }
+                                        },
+                                        onAddSong = { onCreateSong(null) }
+                                    )
+                                }
+                            }
+                        } else if (showFoldersRoot) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 96.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    Text(
+                                        text = "Carpetas",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
+                                item {
+                                    FolderGridSection(
+                                        folders = folders,
+                                        onOpenFolder = viewModel::openFolder,
+                                        onCreateFolder = { showFolderManager = true }
+                                    )
+                                }
+                            }
                         } else if (songs.isEmpty()) {
                             Box(
                                 modifier = Modifier
@@ -306,12 +417,54 @@ fun SongLibraryScreen(
                                     .padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = stringResource(R.string.library_no_results),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Text(
+                                        text = if (filterState.query.isNotBlank()) {
+                                            stringResource(R.string.library_no_results)
+                                        } else {
+                                            "Esta carpeta está vacía."
+                                        },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (isInsideFolder && filterState.query.isBlank()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    importPlainTextLauncher.launch(
+                                                        arrayOf("text/markdown", "text/plain", "*/*")
+                                                    )
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Importar .md")
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    val preselect = filterState.openFolderId?.takeIf {
+                                                        it != LibraryFolderIds.ALL && it != LibraryFolderIds.UNFILED
+                                                    }
+                                                    onCreateSong(preselect)
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Agregar canción")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             LazyColumn(
@@ -379,6 +532,164 @@ fun SongLibraryScreen(
                 songPendingTags = null
             }
         )
+    }
+
+    if (showFolderManager) {
+        TagManagerDialog(
+            tags = tags,
+            onCreateTag = viewModel::createFolder,
+            onUpdateTag = viewModel::updateFolder,
+            onDeleteTag = viewModel::deleteFolder,
+            onReorderTags = viewModel::reorderFolders,
+            onDismiss = { showFolderManager = false }
+        )
+    }
+}
+
+@Composable
+private fun FolderGridSection(
+    folders: List<LibraryFolderItem>,
+    onOpenFolder: (String) -> Unit,
+    onCreateFolder: () -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 560.dp) 3 else 2
+        val itemsWithCreate: List<LibraryFolderItem?> = folders + null
+        val rows = itemsWithCreate.chunked(columns)
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            rows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rowItems.forEach { folder ->
+                        if (folder != null) {
+                            FolderCard(
+                                folder = folder,
+                                onClick = { onOpenFolder(folder.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            NewFolderCard(
+                                onClick = onCreateFolder,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    repeat(columns - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderCard(
+    folder: LibraryFolderItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (bg, fg) = tagColorsForIndex(folder.colorIndex)
+    val icon = when {
+        folder.id == LibraryFolderIds.FAVORITES -> Icons.Rounded.Favorite
+        folder.isAllSongs -> Icons.Rounded.LibraryMusic
+        folder.isUnfiled -> Icons.Rounded.FolderOpen
+        else -> Icons.Rounded.Folder
+    }
+
+    M3InteractiveCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.testTag("folder_card_${folder.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = bg,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${folder.songCount} ${if (folder.songCount == 1) "canción" else "canciones"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewFolderCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    M3InteractiveCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.testTag("new_folder_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.CreateNewFolder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Nueva carpeta",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Crear o gestionar",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -504,8 +815,8 @@ private fun SongCard(
                         .testTag("tags_button_${song.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Label,
-                        contentDescription = "Asignar etiquetas",
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = "Asignar carpetas",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -541,12 +852,16 @@ private fun SongCard(
                 }
             }
 
-            if (assignedTags.isNotEmpty()) {
+            val singerEntries = remember(song.singerKeys) { song.sortedSingerKeys() }
+            if (assignedTags.isNotEmpty() || singerEntries.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    singerEntries.forEach { (singer, keyName) ->
+                        SingerKeyPill(singer = singer, keyName = keyName)
+                    }
                     assignedTags.forEach { tag ->
                         TagPill(tag = tag)
                     }
@@ -559,101 +874,95 @@ private fun SongCard(
 @Composable
 private fun EmptySongbookState(
     isBusy: Boolean,
+    onImportPlainText: () -> Unit,
     onImportSample: () -> Unit,
     onAddSong: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            Image(
+                painter = painterResource(id = R.drawable.img_worship_hero_1795615939983),
+                contentDescription = stringResource(R.string.cd_worship_hero),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .clip(RoundedCornerShape(16.dp)),
+                contentScale = ContentScale.Crop
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(30.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.library_empty_title),
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Importa tus archivos .md / .txt o agrega tu primera canción en texto plano.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = onImportPlainText,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("empty_import_md_button")
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_worship_hero_1795615939983),
-                    contentDescription = stringResource(R.string.cd_worship_hero),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp)
-                        .clip(RoundedCornerShape(16.dp)),
-                    contentScale = ContentScale.Crop
-                )
-                Spacer(modifier = Modifier.height(18.dp))
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.library_empty_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.library_empty_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(20.dp))
-                Button(
-                    onClick = onImportSample,
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("import_sample_button")
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = stringResource(R.string.library_import_sample))
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onAddSong,
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("add_first_song_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Importar archivos .md / .txt")
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onImportSample,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("import_sample_button")
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
                     )
+                } else {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.library_add_first))
+                    Text(stringResource(R.string.library_import_sample))
                 }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(
+                onClick = onAddSong,
+                enabled = !isBusy,
+                modifier = Modifier.testTag("add_first_song_button")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.library_add_first))
             }
         }
     }

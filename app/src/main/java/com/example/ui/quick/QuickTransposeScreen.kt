@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.SampleWorshipSong
 import com.example.domain.chord.AccidentalSpelling
-import com.example.domain.chord.ChordTransposer
 import com.example.ui.components.ChordChartView
 import com.example.ui.components.TranspositionControlCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -63,11 +62,11 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickTransposeScreen(
-    onSaveToLibrary: (rawContent: String, originalKey: String) -> Unit,
+    onSaveToLibrary: (transposedContent: String, effectiveKey: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var rawInput by rememberSaveable { mutableStateOf("") }
-    var originalKey by rememberSaveable { mutableStateOf("A") }
+    var sourceKey by rememberSaveable { mutableStateOf(QuickTransposeState.DEFAULT_KEY) }
     var semitones by rememberSaveable { mutableIntStateOf(0) }
     var spellingName by rememberSaveable { mutableStateOf(AccidentalSpelling.AUTO.name) }
 
@@ -75,17 +74,24 @@ fun QuickTransposeScreen(
         AccidentalSpelling.entries.firstOrNull { it.name == spellingName } ?: AccidentalSpelling.AUTO
     }
 
+    val state = QuickTransposeState(
+        rawInput = rawInput,
+        sourceKey = sourceKey,
+        semitones = semitones,
+        spelling = spelling
+    )
+
+    fun applyState(next: QuickTransposeState) {
+        rawInput = next.rawInput
+        sourceKey = next.sourceKey
+        semitones = next.semitones
+        spellingName = next.spelling.name
+    }
+
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val copiedMsg = stringResource(R.string.copied_to_clipboard)
-
-    fun applySmartKeyDetection(text: String) {
-        val meta = ChordTransposer.extractMetadataFromPaste(text)
-        if (meta != null) {
-            originalKey = meta.originalKey
-        }
-    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -133,8 +139,7 @@ fun QuickTransposeScreen(
                         onClick = {
                             val clip = clipboardManager.getText()?.text
                             if (!clip.isNullOrBlank()) {
-                                rawInput = clip
-                                applySmartKeyDetection(clip)
+                                applyState(QuickTransposeState.fromPastedText(clip))
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -146,9 +151,13 @@ fun QuickTransposeScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            rawInput = "*${SampleWorshipSong.TITLE} (${SampleWorshipSong.ARTIST}). ${SampleWorshipSong.ORIGINAL_KEY} ${SampleWorshipSong.TIME_SIGNATURE}*\n${SampleWorshipSong.CONTENT}"
-                            originalKey = SampleWorshipSong.ORIGINAL_KEY
-                            semitones = 0
+                            val sampleText = "*${SampleWorshipSong.TITLE} (${SampleWorshipSong.ARTIST}). ${SampleWorshipSong.ORIGINAL_KEY} ${SampleWorshipSong.TIME_SIGNATURE}*\n${SampleWorshipSong.CONTENT}"
+                            applyState(
+                                QuickTransposeState.fromSample(
+                                    content = sampleText,
+                                    originalKey = SampleWorshipSong.ORIGINAL_KEY
+                                )
+                            )
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("quick_sample_button")
@@ -157,12 +166,9 @@ fun QuickTransposeScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.quick_load_sample))
                     }
-                    if (rawInput.isNotEmpty()) {
+                    if (state.rawInput.isNotEmpty()) {
                         OutlinedButton(
-                            onClick = {
-                                rawInput = ""
-                                semitones = 0
-                            },
+                            onClick = { applyState(QuickTransposeState.reset()) },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("quick_clear_button")
                         ) {
@@ -174,11 +180,8 @@ fun QuickTransposeScreen(
                 }
 
                 OutlinedTextField(
-                    value = rawInput,
-                    onValueChange = {
-                        rawInput = it
-                        applySmartKeyDetection(it)
-                    },
+                    value = state.rawInput,
+                    onValueChange = { applyState(state.withEditedText(it)) },
                     label = { Text(stringResource(R.string.editor_field_content)) },
                     placeholder = {
                         Text(
@@ -198,33 +201,15 @@ fun QuickTransposeScreen(
                         .testTag("quick_chord_input")
                 )
 
-                if (rawInput.isNotBlank()) {
+                if (state.rawInput.isNotBlank()) {
                     TranspositionControlCard(
-                        originalKey = originalKey,
-                        semitones = semitones,
-                        spelling = spelling,
-                        onStepSemitones = { delta ->
-                            semitones = (semitones + delta).let { raw ->
-                                when {
-                                    raw > 11 -> raw - 12
-                                    raw < -11 -> raw + 12
-                                    else -> raw
-                                }
-                            }
-                        },
-                        onSelectTargetKey = { targetKey ->
-                            val origMatch = Regex("""^([A-G][#♯b♭]{0,2})""").find(originalKey.trim())?.groupValues?.get(1)
-                            val origSemi = origMatch?.let { ChordTransposer.parseNoteToSemitone(it.take(1), it.drop(1)) } ?: 9
-                            val targetSemi = ChordTransposer.parseNoteToSemitone(targetKey.take(1), targetKey.drop(1)) ?: 9
-                            var diff = ChordTransposer.normalizeMod12(targetSemi - origSemi)
-                            if (diff > 6) diff -= 12
-                            semitones = diff
-                        },
-                        onSelectSpelling = { spellingName = it.name },
-                        onReset = {
-                            semitones = 0
-                            spellingName = AccidentalSpelling.AUTO.name
-                        }
+                        originalKey = state.sourceKey,
+                        semitones = state.semitones,
+                        spelling = state.spelling,
+                        onStepSemitones = { delta -> applyState(state.withSemitoneStep(delta)) },
+                        onSelectTargetKey = { targetKey -> applyState(state.withTargetKey(targetKey)) },
+                        onSelectSpelling = { newSpelling -> applyState(state.withSpelling(newSpelling)) },
+                        onReset = { applyState(state.withResetTransposition()) }
                     )
 
                     Row(
@@ -233,13 +218,7 @@ fun QuickTransposeScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val transposed = ChordTransposer.transposeChartText(
-                                    content = rawInput,
-                                    semitones = semitones,
-                                    originalKey = originalKey,
-                                    spelling = spelling
-                                )
-                                clipboardManager.setText(AnnotatedString(transposed))
+                                clipboardManager.setText(AnnotatedString(state.transposedText))
                                 scope.launch { snackbarHostState.showSnackbar(copiedMsg) }
                             },
                             shape = RoundedCornerShape(14.dp),
@@ -255,14 +234,8 @@ fun QuickTransposeScreen(
 
                         Button(
                             onClick = {
-                                val transposed = ChordTransposer.transposeChartText(
-                                    content = rawInput,
-                                    semitones = semitones,
-                                    originalKey = originalKey,
-                                    spelling = spelling
-                                )
-                                val newKey = ChordTransposer.transposeKeyName(originalKey, semitones, spelling)
-                                onSaveToLibrary(transposed, newKey)
+                                val (transposed, effectiveKey) = state.toEditorDraft()
+                                onSaveToLibrary(transposed, effectiveKey)
                             },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -277,10 +250,10 @@ fun QuickTransposeScreen(
                     }
 
                     ChordChartView(
-                        content = rawInput,
-                        semitones = semitones,
-                        originalKey = originalKey,
-                        spelling = spelling
+                        content = state.rawInput,
+                        semitones = state.semitones,
+                        originalKey = state.sourceKey,
+                        spelling = state.spelling
                     )
                 }
 

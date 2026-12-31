@@ -38,6 +38,7 @@ service cloud.firestore {
              data.spellingPreference is string && data.spellingPreference in ['AUTO', 'SHARP', 'FLAT'] &&
              data.favorite is bool &&
              (!('tagIds' in data) || (data.tagIds is list && data.tagIds.size() <= 20 && (data.tagIds.size() == 0 || data.tagIds[0] is string))) &&
+             (!('singerKeys' in data) || (data.singerKeys is map && data.singerKeys.size() <= 20)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -66,7 +67,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'title', 'artist', 'originalKey', 'timeSignature',
                          'tempoBpm', 'content', 'preferredSemitones', 'spellingPreference',
-                         'favorite', 'tagIds', 'createdAt', 'updatedAt'
+                         'favorite', 'tagIds', 'singerKeys', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidSong(incoming(), userId);
 
@@ -78,13 +79,16 @@ service cloud.firestore {
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'artist', 'originalKey', 'timeSignature',
-                           'tempoBpm', 'content', 'favorite', 'tagIds', 'updatedAt'
+                           'tempoBpm', 'content', 'favorite', 'tagIds', 'singerKeys', 'updatedAt'
                          ]) ||
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'preferredSemitones', 'spellingPreference', 'updatedAt'
                          ]) ||
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'favorite', 'tagIds', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'singerKeys', 'updatedAt'
                          ])
                        );
 
@@ -124,6 +128,42 @@ service cloud.firestore {
                        );
 
       allow delete: if isOwner(userId) && isValidId(tagId);
+    }
+
+    function isValidEvent(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.dateText is string && data.dateText.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.items is list && data.items.size() <= 50 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/events/{eventId} {
+      allow get: if isOwner(userId) && isValidId(eventId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(eventId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'dateText', 'notes', 'items', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'dateText', 'notes', 'items', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidEvent(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(eventId) &&
+                       isValidEvent(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'dateText', 'notes', 'items', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(eventId);
     }
   }
 }

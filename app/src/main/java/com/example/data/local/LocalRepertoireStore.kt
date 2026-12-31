@@ -1,8 +1,10 @@
 package com.example.data.local
 
 import android.content.Context
+import com.example.data.model.EventSongItem
 import com.example.data.model.Song
 import com.example.data.model.Tag
+import com.example.data.model.WorshipEvent
 import com.example.domain.chord.AccidentalSpelling
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
@@ -20,16 +22,18 @@ import java.util.UUID
 
 /**
  * Atomic JSON file-backed local storage for Offline Mode.
- * Stores both songs and reusable tags in app-private storage (`filesDir`) with zero extra permissions.
+ * Stores songs, reusable tags, and events in app-private storage (`filesDir`) with zero extra permissions.
  */
 class LocalRepertoireStore(context: Context) {
 
     private val songsFile = File(context.applicationContext.filesDir, "offline_songs.json")
     private val tagsFile = File(context.applicationContext.filesDir, "offline_tags.json")
+    private val eventsFile = File(context.applicationContext.filesDir, "offline_events.json")
     private val mutex = Mutex()
 
     private val songsFlow = MutableStateFlow(readSongsFromDisk())
     private val tagsFlow = MutableStateFlow(readTagsFromDisk())
+    private val eventsFlow = MutableStateFlow(readEventsFromDisk())
 
     fun observeSongs(): Flow<List<Song>> = songsFlow.map { list ->
         list.sortedWith(
@@ -47,10 +51,23 @@ class LocalRepertoireStore(context: Context) {
         list.sortedWith(compareBy<Tag> { it.sortOrder }.thenBy { it.name.lowercase() })
     }
 
+    fun observeEvents(): Flow<List<WorshipEvent>> = eventsFlow.map { list ->
+        list.sortedWith(
+            compareByDescending<WorshipEvent> { it.updatedAt?.seconds ?: 0L }
+                .thenBy { it.name.lowercase() }
+        )
+    }
+
+    fun observeEvent(eventId: String): Flow<WorshipEvent?> = eventsFlow.map { list ->
+        list.firstOrNull { it.id == eventId }
+    }
+
     fun snapshotSongs(): List<Song> = songsFlow.value
     fun snapshotTags(): List<Tag> = tagsFlow.value
+    fun snapshotEvents(): List<WorshipEvent> = eventsFlow.value
 
-    fun hasLocalData(): Boolean = songsFlow.value.isNotEmpty() || tagsFlow.value.isNotEmpty()
+    fun hasLocalData(): Boolean =
+        songsFlow.value.isNotEmpty() || tagsFlow.value.isNotEmpty() || eventsFlow.value.isNotEmpty()
 
     suspend fun addSong(
         title: String,
@@ -62,12 +79,14 @@ class LocalRepertoireStore(context: Context) {
         preferredSemitones: Long = 0L,
         spellingPreference: AccidentalSpelling = AccidentalSpelling.AUTO,
         favorite: Boolean = false,
-        tagIds: List<String> = emptyList()
+        tagIds: List<String> = emptyList(),
+        singerKeys: Map<String, String> = emptyMap()
     ): Result<String> = mutex.withLock {
         runCatching {
             val now = Timestamp(Date())
             val id = "loc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val cleanTagIds = normalizeTagIds(tagIds, favorite)
+            val cleanSingerKeys = normalizeSingerKeys(singerKeys)
             val song = Song(
                 id = id,
                 userId = OFFLINE_USER_ID,
@@ -81,6 +100,7 @@ class LocalRepertoireStore(context: Context) {
                 spellingPreference = spellingPreference.name,
                 favorite = favorite || cleanTagIds.contains(Tag.FAVORITES_ID),
                 tagIds = cleanTagIds,
+                singerKeys = cleanSingerKeys,
                 createdAt = now,
                 updatedAt = now
             )
@@ -163,6 +183,25 @@ class LocalRepertoireStore(context: Context) {
                     song.copy(
                         favorite = isFav,
                         tagIds = cleanList,
+                        updatedAt = now
+                    )
+                } else {
+                    song
+                }
+            }
+            writeSongsToDisk(updated)
+            songsFlow.value = updated
+        }
+    }
+
+    suspend fun setSongSingerKeys(songId: String, singerKeys: Map<String, String>): Result<Unit> = mutex.withLock {
+        runCatching {
+            val now = Timestamp(Date())
+            val cleanMap = normalizeSingerKeys(singerKeys)
+            val updated = songsFlow.value.map { song ->
+                if (song.id == songId) {
+                    song.copy(
+                        singerKeys = cleanMap,
                         updatedAt = now
                     )
                 } else {
@@ -272,7 +311,127 @@ class LocalRepertoireStore(context: Context) {
         }
     }
 
-    suspend fun replaceAll(songs: List<Song>, tags: List<Tag>): Result<Unit> = mutex.withLock {
+    suspend fun addEvent(
+        name: String,
+        dateText: String,
+        notes: String,
+        items: List<EventSongItem> = emptyList()
+    ): Result<String> = mutex.withLock {
+        runCatching {
+            val cleanName = name.trim().take(WorshipEvent.MAX_NAME_LENGTH)
+            require(cleanName.isNotEmpty()) { "El nombre del evento es obligatorio." }
+            val now = Timestamp(Date())
+            val id = "evt_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val event = WorshipEvent(
+                id = id,
+                userId = OFFLINE_USER_ID,
+                name = cleanName,
+                dateText = dateText.trim().take(WorshipEvent.MAX_DATE_LENGTH),
+                notes = notes.trim().take(WorshipEvent.MAX_NOTES_LENGTH),
+                items = normalizeEventItems(items),
+                createdAt = now,
+                updatedAt = now
+            )
+            val updated = eventsFlow.value + event
+            writeEventsToDisk(updated)
+            eventsFlow.value = updated
+            id
+        }
+    }
+
+    suspend fun updateEvent(
+        eventId: String,
+        name: String,
+        dateText: String,
+        notes: String
+    ): Result<Unit> = mutex.withLock {
+        runCatching {
+            val cleanName = name.trim().take(WorshipEvent.MAX_NAME_LENGTH)
+            require(cleanName.isNotEmpty()) { "El nombre del evento es obligatorio." }
+            val now = Timestamp(Date())
+            val updated = eventsFlow.value.map { event ->
+                if (event.id == eventId) {
+                    event.copy(
+                        name = cleanName,
+                        dateText = dateText.trim().take(WorshipEvent.MAX_DATE_LENGTH),
+                        notes = notes.trim().take(WorshipEvent.MAX_NOTES_LENGTH),
+                        updatedAt = now
+                    )
+                } else {
+                    event
+                }
+            }
+            writeEventsToDisk(updated)
+            eventsFlow.value = updated
+        }
+    }
+
+    suspend fun setEventItems(eventId: String, items: List<EventSongItem>): Result<Unit> = mutex.withLock {
+        runCatching {
+            val now = Timestamp(Date())
+            val cleanItems = normalizeEventItems(items)
+            val updated = eventsFlow.value.map { event ->
+                if (event.id == eventId) {
+                    event.copy(items = cleanItems, updatedAt = now)
+                } else {
+                    event
+                }
+            }
+            writeEventsToDisk(updated)
+            eventsFlow.value = updated
+        }
+    }
+
+    suspend fun updateEventItemKey(
+        eventId: String,
+        itemId: String,
+        targetKey: String,
+        semitones: Long,
+        spellingPreference: AccidentalSpelling,
+        singerName: String? = null
+    ): Result<Unit> = mutex.withLock {
+        runCatching {
+            val now = Timestamp(Date())
+            val cleanTargetKey = targetKey.trim().ifEmpty { "C" }.take(10)
+            val updated = eventsFlow.value.map { event ->
+                if (event.id == eventId) {
+                    val updatedItems = event.items.map { item ->
+                        if (item.id == itemId) {
+                            item.copy(
+                                targetKey = cleanTargetKey,
+                                semitones = semitones.coerceIn(-11L, 11L),
+                                spellingPreference = spellingPreference.name,
+                                singerName = (singerName ?: item.singerName)
+                                    .trim()
+                                    .take(Song.MAX_SINGER_NAME_LENGTH)
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    event.copy(items = updatedItems, updatedAt = now)
+                } else {
+                    event
+                }
+            }
+            writeEventsToDisk(updated)
+            eventsFlow.value = updated
+        }
+    }
+
+    suspend fun deleteEvent(eventId: String): Result<Unit> = mutex.withLock {
+        runCatching {
+            val updated = eventsFlow.value.filterNot { it.id == eventId }
+            writeEventsToDisk(updated)
+            eventsFlow.value = updated
+        }
+    }
+
+    suspend fun replaceAll(
+        songs: List<Song>,
+        tags: List<Tag>,
+        events: List<WorshipEvent>? = null
+    ): Result<Unit> = mutex.withLock {
         runCatching {
             val cleanTags = tags.filterNot { it.systemTag || it.id == Tag.FAVORITES_ID }
                 .mapIndexed { idx, t ->
@@ -285,13 +444,56 @@ class LocalRepertoireStore(context: Context) {
                 s.copy(
                     userId = OFFLINE_USER_ID,
                     tagIds = normalizeTagIds(s.tagIds, s.favorite),
-                    favorite = s.favorite || s.tagIds.contains(Tag.FAVORITES_ID)
+                    favorite = s.favorite || s.tagIds.contains(Tag.FAVORITES_ID),
+                    singerKeys = normalizeSingerKeys(s.singerKeys)
                 )
             }
-            writeTagsToDisk(cleanTags)
-            writeSongsToDisk(cleanSongs)
+            withContext(Dispatchers.IO) {
+                val prevTagsBytes = if (tagsFile.exists()) tagsFile.readBytes() else null
+                val tagsJson = serializeTags(cleanTags)
+                val songsJson = serializeSongs(cleanSongs)
+
+                val tagsTmp = File(tagsFile.parentFile, "${tagsFile.name}.tmp")
+                val songsTmp = File(songsFile.parentFile, "${songsFile.name}.tmp")
+                tagsTmp.writeText(tagsJson, Charsets.UTF_8)
+                songsTmp.writeText(songsJson, Charsets.UTF_8)
+
+                try {
+                    if (!tagsTmp.renameTo(tagsFile)) {
+                        tagsFile.writeText(tagsJson, Charsets.UTF_8)
+                        tagsTmp.delete()
+                    }
+                    if (!songsTmp.renameTo(songsFile)) {
+                        songsFile.writeText(songsJson, Charsets.UTF_8)
+                        songsTmp.delete()
+                    }
+                } catch (e: Exception) {
+                    // Roll back tagsFile to keep offline state consistent
+                    if (prevTagsBytes != null) {
+                        tagsFile.writeBytes(prevTagsBytes)
+                    } else if (tagsFile.exists()) {
+                        tagsFile.delete()
+                    }
+                    tagsTmp.delete()
+                    songsTmp.delete()
+                    throw e
+                }
+            }
             tagsFlow.value = cleanTags
             songsFlow.value = cleanSongs
+            if (events != null) {
+                val cleanEvents = events.map { ev ->
+                    ev.copy(
+                        userId = OFFLINE_USER_ID,
+                        name = ev.name.trim().take(WorshipEvent.MAX_NAME_LENGTH),
+                        dateText = ev.dateText.trim().take(WorshipEvent.MAX_DATE_LENGTH),
+                        notes = ev.notes.trim().take(WorshipEvent.MAX_NOTES_LENGTH),
+                        items = normalizeEventItems(ev.items)
+                    )
+                }
+                writeEventsToDisk(cleanEvents)
+                eventsFlow.value = cleanEvents
+            }
         }
     }
 
@@ -299,9 +501,11 @@ class LocalRepertoireStore(context: Context) {
         withContext(Dispatchers.IO) {
             if (songsFile.exists()) songsFile.delete()
             if (tagsFile.exists()) tagsFile.delete()
+            if (eventsFile.exists()) eventsFile.delete()
         }
         songsFlow.value = emptyList()
         tagsFlow.value = emptyList()
+        eventsFlow.value = emptyList()
     }
 
     private fun normalizeTagIds(tagIds: List<String>, favorite: Boolean): List<String> {
@@ -309,6 +513,13 @@ class LocalRepertoireStore(context: Context) {
         if (favorite) set.add(Tag.FAVORITES_ID)
         return set.take(Tag.MAX_TAGS_PER_SONG)
     }
+
+    private fun normalizeSingerKeys(singerKeys: Map<String, String>): Map<String, String> =
+        singerKeys.entries
+            .map { it.key.trim().take(Song.MAX_SINGER_NAME_LENGTH) to it.value.trim().take(10) }
+            .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
+            .take(Song.MAX_SINGER_KEYS)
+            .toMap()
 
     private fun readSongsFromDisk(): List<Song> {
         if (!songsFile.exists()) return emptyList()
@@ -323,6 +534,17 @@ class LocalRepertoireStore(context: Context) {
                             for (j in 0 until tagArr.length()) {
                                 val tid = tagArr.optString(j)
                                 if (tid.isNotBlank()) add(tid)
+                            }
+                        }
+                    }
+                    val singerObj = obj.optJSONObject("singerKeys")
+                    val singerKeys = buildMap {
+                        if (singerObj != null) {
+                            val keys = singerObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next().trim()
+                                val v = singerObj.optString(k).trim()
+                                if (k.isNotEmpty() && v.isNotEmpty()) put(k, v)
                             }
                         }
                     }
@@ -342,6 +564,7 @@ class LocalRepertoireStore(context: Context) {
                             spellingPreference = obj.optString("spellingPreference", AccidentalSpelling.AUTO.name),
                             favorite = obj.optBoolean("favorite", false),
                             tagIds = tags,
+                            singerKeys = singerKeys,
                             createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
                             updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
                         )
@@ -351,7 +574,7 @@ class LocalRepertoireStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun writeSongsToDisk(songs: List<Song>) = withContext(Dispatchers.IO) {
+    private fun serializeSongs(songs: List<Song>): String {
         val arr = JSONArray()
         songs.forEach { s ->
             val obj = JSONObject().apply {
@@ -367,12 +590,17 @@ class LocalRepertoireStore(context: Context) {
                 put("spellingPreference", s.spellingPreference)
                 put("favorite", s.favorite)
                 put("tagIds", JSONArray(s.tagIds))
+                put("singerKeys", JSONObject(s.singerKeys))
                 put("createdAtSeconds", s.createdAt?.seconds ?: (System.currentTimeMillis() / 1000L))
                 put("updatedAtSeconds", s.updatedAt?.seconds ?: (System.currentTimeMillis() / 1000L))
             }
             arr.put(obj)
         }
-        writeAtomically(songsFile, arr.toString())
+        return arr.toString()
+    }
+
+    private suspend fun writeSongsToDisk(songs: List<Song>) = withContext(Dispatchers.IO) {
+        writeAtomically(songsFile, serializeSongs(songs))
     }
 
     private fun readTagsFromDisk(): List<Tag> {
@@ -399,7 +627,7 @@ class LocalRepertoireStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun writeTagsToDisk(tags: List<Tag>) = withContext(Dispatchers.IO) {
+    private fun serializeTags(tags: List<Tag>): String {
         val arr = JSONArray()
         tags.forEach { t ->
             val obj = JSONObject().apply {
@@ -412,7 +640,113 @@ class LocalRepertoireStore(context: Context) {
             }
             arr.put(obj)
         }
-        writeAtomically(tagsFile, arr.toString())
+        return arr.toString()
+    }
+
+    private suspend fun writeTagsToDisk(tags: List<Tag>) = withContext(Dispatchers.IO) {
+        writeAtomically(tagsFile, serializeTags(tags))
+    }
+
+    private fun normalizeEventItems(items: List<EventSongItem>): List<EventSongItem> =
+        items.take(WorshipEvent.MAX_ITEMS).mapIndexed { idx, item ->
+            item.copy(
+                id = item.id.ifBlank { "itm_${UUID.randomUUID().toString().replace("-", "").take(12)}" },
+                targetKey = item.targetKey.trim().ifEmpty { "C" }.take(10),
+                semitones = item.semitones.coerceIn(-11L, 11L),
+                spellingPreference = item.resolvedSpelling().name,
+                singerName = item.singerName.trim().take(Song.MAX_SINGER_NAME_LENGTH),
+                sortOrder = idx.toLong()
+            )
+        }
+
+    private fun readEventsFromDisk(): List<WorshipEvent> {
+        if (!eventsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(eventsFile.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    if (id.isBlank()) continue
+                    val itemsArr = obj.optJSONArray("items")
+                    val items = buildList {
+                        if (itemsArr != null) {
+                            for (j in 0 until itemsArr.length()) {
+                                val itObj = itemsArr.optJSONObject(j) ?: continue
+                                val songId = itObj.optString("songId")
+                                if (songId.isBlank()) continue
+                                add(
+                                    EventSongItem(
+                                        id = itObj.optString("id")
+                                            .ifBlank { "itm_${UUID.randomUUID().toString().replace("-", "").take(12)}" },
+                                        songId = songId,
+                                        targetKey = itObj.optString("targetKey", "C"),
+                                        semitones = itObj.optLong("semitones", 0L).coerceIn(-11L, 11L),
+                                        spellingPreference = itObj.optString(
+                                            "spellingPreference",
+                                            AccidentalSpelling.AUTO.name
+                                        ),
+                                        singerName = itObj.optString("singerName", ""),
+                                        sortOrder = itObj.optLong("sortOrder", j.toLong())
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val createdSec = obj.optLong("createdAtSeconds", 0L)
+                    val updatedSec = obj.optLong("updatedAtSeconds", createdSec)
+                    add(
+                        WorshipEvent(
+                            id = id,
+                            userId = obj.optString("userId", OFFLINE_USER_ID),
+                            name = obj.optString("name"),
+                            dateText = obj.optString("dateText"),
+                            notes = obj.optString("notes"),
+                            items = items,
+                            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+                            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeEvents(events: List<WorshipEvent>): String {
+        val arr = JSONArray()
+        events.forEach { ev ->
+            val itemsArr = JSONArray()
+            ev.sortedItems().forEach { item ->
+                itemsArr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("songId", item.songId)
+                        put("targetKey", item.targetKey)
+                        put("semitones", item.semitones)
+                        put("spellingPreference", item.resolvedSpelling().name)
+                        put("singerName", item.singerName)
+                        put("sortOrder", item.sortOrder)
+                    }
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", ev.id)
+                    put("userId", ev.userId)
+                    put("name", ev.name)
+                    put("dateText", ev.dateText)
+                    put("notes", ev.notes)
+                    put("items", itemsArr)
+                    put("createdAtSeconds", ev.createdAt?.seconds ?: (System.currentTimeMillis() / 1000L))
+                    put("updatedAtSeconds", ev.updatedAt?.seconds ?: (System.currentTimeMillis() / 1000L))
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private suspend fun writeEventsToDisk(events: List<WorshipEvent>) = withContext(Dispatchers.IO) {
+        writeAtomically(eventsFile, serializeEvents(events))
     }
 
     private fun writeAtomically(target: File, content: String) {

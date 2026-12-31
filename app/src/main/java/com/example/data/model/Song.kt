@@ -22,6 +22,7 @@ data class Song(
     val spellingPreference: String = AccidentalSpelling.AUTO.name,
     val favorite: Boolean = false,
     val tagIds: List<String> = emptyList(),
+    val singerKeys: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -45,6 +46,22 @@ data class Song(
         } else {
             tagIds.contains(tagId)
         }
+    }
+
+    fun sortedSingerKeys(): List<Pair<String, String>> =
+        singerKeys.entries
+            .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+            .map { it.key.trim() to it.value.trim() }
+            .sortedBy { it.first.lowercase() }
+
+    fun matchesSingerQuery(lowerQuery: String): Boolean =
+        singerKeys.any { (singer, key) ->
+            singer.lowercase().contains(lowerQuery) || key.lowercase().contains(lowerQuery)
+        }
+
+    companion object {
+        const val MAX_SINGER_KEYS = 20
+        const val MAX_SINGER_NAME_LENGTH = 30
     }
 }
 
