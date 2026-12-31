@@ -3,8 +3,8 @@ package com.example.ui.library
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,18 +14,22 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -44,26 +48,23 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,16 +88,21 @@ import com.example.data.model.Song
 import com.example.data.model.Tag
 import com.example.domain.chord.ChordTransposer
 import com.example.ui.components.AssignTagsDialog
+import com.example.ui.components.ExpressiveSectionSurface
+import com.example.ui.components.ExpressiveTopContentSpacer
+import com.example.ui.components.ExpressiveTopHeader
+import com.example.ui.components.HeaderActionPill
 import com.example.ui.components.M3InteractiveCard
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.SingerKeyPill
 import com.example.ui.components.TagManagerDialog
 import com.example.ui.components.TagPill
+import com.example.ui.components.expressiveHairlineBorder
+import com.example.ui.components.verticalFadeMask
 import com.example.ui.state.UiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.tagColorsForIndex
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongLibraryScreen(
     viewModel: SongLibraryViewModel,
@@ -122,6 +128,17 @@ fun SongLibraryScreen(
         filterState.openFolderId?.let { id -> folders.firstOrNull { it.id == id } }
     }
     val isInsideFolder = filterState.openFolderId != null
+
+    val listState = rememberLazyListState()
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12
+        }
+    }
+
+    LaunchedEffect(filterState.openFolderId) {
+        listState.scrollToItem(0)
+    }
 
     val importPlainTextLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -160,54 +177,266 @@ fun SongLibraryScreen(
     }
 
     val activeSongsCount = (uiState as? UiState.Success)?.data?.size ?: 0
+    val headerTitle = if (isInsideFolder) {
+        activeFolder?.name ?: "Carpeta"
+    } else {
+        stringResource(R.string.library_title)
+    }
+    val headerSubtitle = if (isInsideFolder) {
+        "$activeSongsCount ${if (activeSongsCount == 1) "canción" else "canciones"} · ${filterState.sortOrder.labelEs}"
+    } else if (totalCount > 0) {
+        "${folders.size} carpetas · $totalCount ${if (totalCount == 1) "canción" else "canciones"}"
+    } else {
+        "Organiza tus canciones en carpetas"
+    }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (isInsideFolder) {
-                        IconButton(
-                            onClick = { viewModel.openFolder(null) },
-                            modifier = Modifier.testTag("folder_back_button")
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        val isWide = maxWidth >= 600.dp
+        val fabBottomPadding = if (isWide) 20.dp else 94.dp
+
+        // Scrollable content sits directly under the overlay header with progressive fade mask
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 820.dp)
+                .align(Alignment.TopCenter)
+                .verticalFadeMask(topFadeHeight = 84.dp, bottomFadeHeight = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                bottom = if (isWide) 108.dp else 176.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "top_header_spacer") {
+                ExpressiveTopContentSpacer(extraHeight = 76.dp)
+            }
+
+            if (viewModel.isOffline) {
+                item(key = "offline_banner") {
+                    OfflineModeBanner()
+                }
+            }
+
+            item(key = "search_capsule") {
+                OutlinedTextField(
+                    value = filterState.query,
+                    onValueChange = viewModel::onSearchQueryChanged,
+                    placeholder = {
+                        Text(
+                            if (isInsideFolder) {
+                                "Buscar en ${activeFolder?.name ?: "esta carpeta"}…"
+                            } else {
+                                stringResource(R.string.library_search_hint)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (filterState.query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "Limpiar búsqueda"
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("search_songs_input")
+                )
+            }
+
+            when (val state = uiState) {
+                is UiState.Loading -> {
+                    item(key = "loading_state") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Volver a carpetas"
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+
+                is UiState.Error -> {
+                    item(key = "error_state") {
+                        ExpressiveSectionSurface(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        ) {
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp)
                             )
                         }
                     }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = if (isInsideFolder) {
-                                activeFolder?.name ?: "Carpeta"
-                            } else {
-                                stringResource(R.string.library_title)
-                            },
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subtitle = if (isInsideFolder) {
-                            "$activeSongsCount ${if (activeSongsCount == 1) "canción" else "canciones"} · ${filterState.sortOrder.labelEs}"
-                        } else if (totalCount > 0) {
-                            "${folders.size} carpetas · $totalCount ${if (totalCount == 1) "canción" else "canciones"}"
-                        } else {
-                            "Organiza tus canciones en carpetas"
+                }
+
+                is UiState.Success -> {
+                    val songs = state.data
+                    val showFoldersRoot = !isInsideFolder && filterState.query.isBlank()
+
+                    if (totalCount == 0 && !isInsideFolder && filterState.query.isBlank()) {
+                        item(key = "empty_folders_grid") {
+                            FolderGridSection(
+                                folders = folders,
+                                onOpenFolder = viewModel::openFolder,
+                                onCreateFolder = { showFolderManager = true }
+                            )
                         }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        item(key = "empty_songbook") {
+                            EmptySongbookState(
+                                isBusy = isBusy,
+                                onImportPlainText = {
+                                    importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
+                                },
+                                onImportSample = {
+                                    viewModel.importSampleSong { newId -> onOpenSong(newId) }
+                                },
+                                onAddSong = { onCreateSong(null) }
+                            )
+                        }
+                    } else if (showFoldersRoot) {
+                        item(key = "folders_label") {
+                            Text(
+                                text = "Carpetas",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        item(key = "folders_grid") {
+                            FolderGridSection(
+                                folders = folders,
+                                onOpenFolder = viewModel::openFolder,
+                                onCreateFolder = { showFolderManager = true }
+                            )
+                        }
+                    } else if (songs.isEmpty()) {
+                        item(key = "empty_folder_state") {
+                            ExpressiveSectionSurface(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 36.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Text(
+                                        text = if (filterState.query.isNotBlank()) {
+                                            stringResource(R.string.library_no_results)
+                                        } else {
+                                            "Esta carpeta está vacía."
+                                        },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (isInsideFolder && filterState.query.isBlank()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    importPlainTextLauncher.launch(
+                                                        arrayOf("text/markdown", "text/plain", "*/*")
+                                                    )
+                                                },
+                                                shape = CircleShape
+                                            ) {
+                                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Importar .md")
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    val preselect = filterState.openFolderId?.takeIf {
+                                                        it != LibraryFolderIds.ALL && it != LibraryFolderIds.UNFILED
+                                                    }
+                                                    onCreateSong(preselect)
+                                                },
+                                                shape = CircleShape
+                                            ) {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Agregar canción")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(songs, key = { it.id }) { song ->
+                            val assignedTags = song.effectiveTagIds()
+                                .mapNotNull { tagsById[it] }
+                                .sortedBy { it.sortOrder }
+                            SongCard(
+                                song = song,
+                                assignedTags = assignedTags,
+                                onClick = { onOpenSong(song.id) },
+                                onToggleFavorite = { viewModel.toggleSongFavorite(song) },
+                                onAssignTags = { songPendingTags = song },
+                                onDelete = { songPendingDelete = song }
+                            )
+                        }
                     }
-                },
-                actions = {
+                }
+            }
+        }
+
+        // Overlay top header blending smoothly over the progressive fade mask
+        ExpressiveTopHeader(
+            title = headerTitle,
+            subtitle = headerSubtitle,
+            isScrolled = isScrolled,
+            onBack = if (isInsideFolder) { { viewModel.openFolder(null) } } else null,
+            backTestTag = "folder_back_button",
+            backContentDescription = "Volver a carpetas",
+            modifier = Modifier.align(Alignment.TopCenter),
+            actions = {
+                HeaderActionPill(isScrolled = isScrolled) {
                     IconButton(
                         onClick = {
                             importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
@@ -257,245 +486,51 @@ fun SongLibraryScreen(
                             )
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    val preselectTag = filterState.openFolderId?.takeIf {
-                        it != LibraryFolderIds.ALL && it != LibraryFolderIds.UNFILED
-                    }
-                    onCreateSong(preselectTag)
-                },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.testTag("add_song_fab")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.action_new_song)
-                )
+                }
             }
-        }
-    ) { innerPadding ->
-        Box(
+        )
+
+        // Detached Gemini-style floating FAB above the floating nav capsule
+        FloatingActionButton(
+            onClick = {
+                val preselectTag = filterState.openFolderId?.takeIf {
+                    it != LibraryFolderIds.ALL && it != LibraryFolderIds.UNFILED
+                }
+                onCreateSong(preselectTag)
+            },
+            shape = RoundedCornerShape(20.dp),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 2.dp,
+                pressedElevation = 3.dp
+            ),
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(end = 18.dp, bottom = fabBottomPadding)
+                .testTag("add_song_fab")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 820.dp)
-                    .padding(horizontal = 16.dp)
-            ) {
-                if (viewModel.isOffline) {
-                    OfflineModeBanner(modifier = Modifier.padding(bottom = 10.dp))
-                }
-
-                OutlinedTextField(
-                    value = filterState.query,
-                    onValueChange = viewModel::onSearchQueryChanged,
-                    placeholder = {
-                        Text(
-                            if (isInsideFolder) {
-                                "Buscar en ${activeFolder?.name ?: "esta carpeta"}…"
-                            } else {
-                                stringResource(R.string.library_search_hint)
-                            }
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (filterState.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Clear,
-                                    contentDescription = "Limpiar búsqueda"
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("search_songs_input")
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                when (val state = uiState) {
-                    is UiState.Loading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
-                    }
-
-                    is UiState.Error -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-
-                    is UiState.Success -> {
-                        val songs = state.data
-                        val showFoldersRoot = !isInsideFolder && filterState.query.isBlank()
-
-                        if (totalCount == 0 && !isInsideFolder && filterState.query.isBlank()) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = 96.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                item {
-                                    FolderGridSection(
-                                        folders = folders,
-                                        onOpenFolder = viewModel::openFolder,
-                                        onCreateFolder = { showFolderManager = true }
-                                    )
-                                }
-                                item {
-                                    EmptySongbookState(
-                                        isBusy = isBusy,
-                                        onImportPlainText = {
-                                            importPlainTextLauncher.launch(arrayOf("text/markdown", "text/plain", "*/*"))
-                                        },
-                                        onImportSample = {
-                                            viewModel.importSampleSong { newId -> onOpenSong(newId) }
-                                        },
-                                        onAddSong = { onCreateSong(null) }
-                                    )
-                                }
-                            }
-                        } else if (showFoldersRoot) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = 96.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                item {
-                                    Text(
-                                        text = "Carpetas",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
-                                }
-                                item {
-                                    FolderGridSection(
-                                        folders = folders,
-                                        onOpenFolder = viewModel::openFolder,
-                                        onCreateFolder = { showFolderManager = true }
-                                    )
-                                }
-                            }
-                        } else if (songs.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.FolderOpen,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.size(48.dp)
-                                    )
-                                    Text(
-                                        text = if (filterState.query.isNotBlank()) {
-                                            stringResource(R.string.library_no_results)
-                                        } else {
-                                            "Esta carpeta está vacía."
-                                        },
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    if (isInsideFolder && filterState.query.isBlank()) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    importPlainTextLauncher.launch(
-                                                        arrayOf("text/markdown", "text/plain", "*/*")
-                                                    )
-                                                }
-                                            ) {
-                                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Importar .md")
-                                            }
-                                            Button(
-                                                onClick = {
-                                                    val preselect = filterState.openFolderId?.takeIf {
-                                                        it != LibraryFolderIds.ALL && it != LibraryFolderIds.UNFILED
-                                                    }
-                                                    onCreateSong(preselect)
-                                                }
-                                            ) {
-                                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Agregar canción")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(songs, key = { it.id }) { song ->
-                                    val assignedTags = song.effectiveTagIds()
-                                        .mapNotNull { tagsById[it] }
-                                        .sortedBy { it.sortOrder }
-                                    SongCard(
-                                        song = song,
-                                        assignedTags = assignedTags,
-                                        onClick = { onOpenSong(song.id) },
-                                        onToggleFavorite = { viewModel.toggleSongFavorite(song) },
-                                        onAssignTags = { songPendingTags = song },
-                                        onDelete = { songPendingDelete = song }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = stringResource(R.string.action_new_song)
+            )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = fabBottomPadding + 68.dp, start = 16.dp, end = 16.dp)
+        )
     }
 
     songPendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { songPendingDelete = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(stringResource(R.string.delete_dialog_title)) },
             text = { Text(stringResource(R.string.delete_dialog_body, target.title)) },
             confirmButton = {
@@ -602,7 +637,7 @@ private fun FolderCard(
 
     M3InteractiveCard(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = modifier.testTag("folder_card_${folder.id}")
     ) {
         Column(
@@ -613,7 +648,7 @@ private fun FolderCard(
         ) {
             Surface(
                 color = bg,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -621,7 +656,7 @@ private fun FolderCard(
                         imageVector = icon,
                         contentDescription = null,
                         tint = fg,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -651,7 +686,7 @@ private fun NewFolderCard(
 ) {
     M3InteractiveCard(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = modifier.testTag("new_folder_card")
     ) {
         Column(
@@ -662,7 +697,7 @@ private fun NewFolderCard(
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -670,7 +705,7 @@ private fun NewFolderCard(
                         imageVector = Icons.Rounded.CreateNewFolder,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -714,6 +749,7 @@ private fun SongCard(
 
     M3InteractiveCard(
         onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("song_card_${song.id}")
@@ -733,7 +769,7 @@ private fun SongCard(
                     } else {
                         MaterialTheme.colorScheme.primaryContainer
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.size(54.dp)
                 ) {
                     Column(
@@ -789,13 +825,13 @@ private fun SongCard(
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = CircleShape
                         ) {
                             Text(
                                 text = song.timeSignature,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                         if (song.tempoBpm > 0) {
@@ -878,12 +914,10 @@ private fun EmptySongbookState(
     onImportSample: () -> Unit,
     onAddSong: () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ExpressiveSectionSurface(
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = expressiveHairlineBorder(0.4f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -895,8 +929,8 @@ private fun EmptySongbookState(
                 contentDescription = stringResource(R.string.cd_worship_hero),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(16.dp)),
+                    .height(148.dp)
+                    .clip(RoundedCornerShape(20.dp)),
                 contentScale = ContentScale.Crop
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -923,7 +957,7 @@ private fun EmptySongbookState(
             Button(
                 onClick = onImportPlainText,
                 enabled = !isBusy,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -937,7 +971,7 @@ private fun EmptySongbookState(
             OutlinedButton(
                 onClick = onImportSample,
                 enabled = !isBusy,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)

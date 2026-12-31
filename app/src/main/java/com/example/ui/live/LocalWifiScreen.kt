@@ -7,20 +7,26 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,7 +43,6 @@ import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,18 +50,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,16 +80,21 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.lan.LanDiscoveredRoom
 import com.example.data.lan.LanInterfaceKind
-import com.example.data.lan.LanNetworkUtils
 import com.example.data.lan.LanQrGenerator
 import com.example.data.lan.LocalSessionManager
 import com.example.data.lan.LocalSessionRole
 import com.example.data.lan.LocalSessionUiState
 import com.example.data.model.Song
 import com.example.data.model.Tag
+import com.example.ui.components.ExpressiveSectionSurface
+import com.example.ui.components.ExpressiveTopContentSpacer
+import com.example.ui.components.ExpressiveTopHeader
+import com.example.ui.components.HeaderActionPill
+import com.example.ui.components.expressiveHairlineBorder
+import com.example.ui.components.floatingBottomInset
+import com.example.ui.components.verticalFadeMask
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalWifiScreen(
     songs: List<Song>,
@@ -116,6 +125,19 @@ fun LocalWifiScreen(
     var roomPendingPin by remember { mutableStateOf<LanDiscoveredRoom?>(null) }
     var pendingPinText by remember { mutableStateOf("") }
 
+    val idleScroll = rememberScrollState()
+    val modScroll = rememberScrollState()
+    var readerScrolled by remember { mutableStateOf(false) }
+    val isScrolled by remember(state.role) {
+        derivedStateOf {
+            when (state.role) {
+                LocalSessionRole.NONE -> idleScroll.value > 12
+                LocalSessionRole.MODERATOR -> modScroll.value > 12
+                LocalSessionRole.READER -> readerScrolled
+            }
+        }
+    }
+
     val startModeratorAction: () -> Unit = {
         LocalSessionManager.startModerator(
             context = context,
@@ -131,7 +153,6 @@ fun LocalWifiScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        // Start Moderator session regardless; foreground service still functions cleanly
         startModeratorAction()
     }
 
@@ -153,146 +174,155 @@ fun LocalWifiScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = when (state.role) {
-                            LocalSessionRole.MODERATOR -> "Sala Wi-Fi · Moderador"
-                            LocalSessionRole.READER -> "Sala Wi-Fi · Lector"
-                            LocalSessionRole.NONE -> "Sala Wi-Fi local"
-                        },
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                },
-                actions = {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        when (state.role) {
+            LocalSessionRole.READER -> {
+                LocalWifiReaderPane(
+                    state = state,
+                    onOpenSong = LocalSessionManager::openReaderSong,
+                    onFollowLive = LocalSessionManager::followModeratorLive,
+                    onSaveSongToLibrary = { title, artist, key, timeSig, bpm, content ->
+                        onSaveRemoteSong(title, artist, key, timeSig, bpm, content)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("\"$title\" guardada en tu biblioteca.")
+                        }
+                    },
+                    onDisconnect = LocalSessionManager::stopReader,
+                    onScrollChanged = { readerScrolled = it },
+                    modifier = Modifier
+                        .widthIn(max = 820.dp)
+                        .align(Alignment.TopCenter)
+                )
+            }
+
+            LocalSessionRole.MODERATOR -> {
+                ModeratorActivePane(
+                    state = state,
+                    songs = songs,
+                    scrollState = modScroll,
+                    onSelectIp = LocalSessionManager::selectInterfaceIp,
+                    onAutoBroadcastChanged = LocalSessionManager::setAutoBroadcastDetailSong,
+                    onBroadcastSong = { song ->
+                        LocalSessionManager.broadcastSong(
+                            song = song,
+                            semitones = song.preferredSemitones.toInt(),
+                            spelling = song.resolvedSpelling()
+                        )
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Transmitiendo \"${song.title}\"")
+                        }
+                    },
+                    onClearBroadcast = LocalSessionManager::clearBroadcastSong,
+                    onCopyUrl = { url ->
+                        clipboard.setText(AnnotatedString(url))
+                        scope.launch { snackbarHostState.showSnackbar("Dirección copiada: $url") }
+                    },
+                    onShareUrl = { url ->
+                        val text = "Únete a la sala Wi-Fi \"${state.roomName}\":\n$url" +
+                            (state.pin?.let { "\nPIN: $it" } ?: "")
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            putExtra(Intent.EXTRA_TEXT, text)
+                            type = "text/plain"
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Compartir sala Wi-Fi"))
+                    },
+                    onStopModerator = { LocalSessionManager.stopModerator(context) },
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .align(Alignment.TopCenter)
+                )
+            }
+
+            LocalSessionRole.NONE -> {
+                IdleSetupPane(
+                    state = state,
+                    discoveredRooms = discoveredRooms,
+                    songCount = songs.size,
+                    scrollState = idleScroll,
+                    roomNameInput = roomNameInput,
+                    onRoomNameChange = { roomNameInput = it },
+                    moderatorNameInput = moderatorNameInput,
+                    onModeratorNameChange = { moderatorNameInput = it },
+                    requirePin = requirePin,
+                    onRequirePinChange = { requirePin = it },
+                    customPinInput = customPinInput,
+                    onCustomPinChange = { customPinInput = it.filter(Char::isDigit).take(8) },
+                    joinAddressInput = joinAddressInput,
+                    onJoinAddressChange = { joinAddressInput = it },
+                    joinPinInput = joinPinInput,
+                    onJoinPinChange = { joinPinInput = it.filter(Char::isDigit).take(8) },
+                    onStartModerator = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                startModeratorAction()
+                            }
+                        } else {
+                            startModeratorAction()
+                        }
+                    },
+                    onConnectManual = {
+                        LocalSessionManager.joinAsReader(context, joinAddressInput, joinPinInput)
+                    },
+                    onTapDiscoveredRoom = { room ->
+                        if (room.pinRequired) {
+                            roomPendingPin = room
+                            pendingPinText = ""
+                        } else {
+                            LocalSessionManager.joinAsReader(context, room.host, room.port, null)
+                        }
+                    },
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .align(Alignment.TopCenter)
+                )
+            }
+        }
+
+        ExpressiveTopHeader(
+            title = when (state.role) {
+                LocalSessionRole.MODERATOR -> "Sala Wi-Fi · Moderador"
+                LocalSessionRole.READER -> "Sala Wi-Fi · Lector"
+                LocalSessionRole.NONE -> "Sala Wi-Fi local"
+            },
+            isScrolled = isScrolled,
+            modifier = Modifier.align(Alignment.TopCenter),
+            actions = {
+                HeaderActionPill(isScrolled = isScrolled) {
                     IconButton(
                         onClick = { LocalSessionManager.refreshInterfaces() },
                         modifier = Modifier.testTag("lan_refresh_interfaces_button")
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar direcciones Wi-Fi")
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            when (state.role) {
-                LocalSessionRole.READER -> {
-                    LocalWifiReaderPane(
-                        state = state,
-                        onOpenSong = LocalSessionManager::openReaderSong,
-                        onFollowLive = LocalSessionManager::followModeratorLive,
-                        onSaveSongToLibrary = { title, artist, key, timeSig, bpm, content ->
-                            onSaveRemoteSong(title, artist, key, timeSig, bpm, content)
-                            scope.launch {
-                                snackbarHostState.showSnackbar("\"$title\" guardada en tu biblioteca.")
-                            }
-                        },
-                        onDisconnect = LocalSessionManager::stopReader,
-                        modifier = Modifier.widthIn(max = 820.dp)
-                    )
-                }
-
-                LocalSessionRole.MODERATOR -> {
-                    ModeratorActivePane(
-                        state = state,
-                        songs = songs,
-                        onSelectIp = LocalSessionManager::selectInterfaceIp,
-                        onAutoBroadcastChanged = LocalSessionManager::setAutoBroadcastDetailSong,
-                        onBroadcastSong = { song ->
-                            LocalSessionManager.broadcastSong(
-                                song = song,
-                                semitones = song.preferredSemitones.toInt(),
-                                spelling = song.resolvedSpelling()
-                            )
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Transmitiendo \"${song.title}\"")
-                            }
-                        },
-                        onClearBroadcast = LocalSessionManager::clearBroadcastSong,
-                        onCopyUrl = { url ->
-                            clipboard.setText(AnnotatedString(url))
-                            scope.launch { snackbarHostState.showSnackbar("Dirección copiada: $url") }
-                        },
-                        onShareUrl = { url ->
-                            val text = "Únete a la sala Wi-Fi \"${state.roomName}\":\n$url" +
-                                (state.pin?.let { "\nPIN: $it" } ?: "")
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                putExtra(Intent.EXTRA_TEXT, text)
-                                type = "text/plain"
-                            }
-                            context.startActivity(Intent.createChooser(intent, "Compartir sala Wi-Fi"))
-                        },
-                        onStopModerator = { LocalSessionManager.stopModerator(context) },
-                        modifier = Modifier.widthIn(max = 760.dp)
-                    )
-                }
-
-                LocalSessionRole.NONE -> {
-                    IdleSetupPane(
-                        state = state,
-                        discoveredRooms = discoveredRooms,
-                        songCount = songs.size,
-                        roomNameInput = roomNameInput,
-                        onRoomNameChange = { roomNameInput = it },
-                        moderatorNameInput = moderatorNameInput,
-                        onModeratorNameChange = { moderatorNameInput = it },
-                        requirePin = requirePin,
-                        onRequirePinChange = { requirePin = it },
-                        customPinInput = customPinInput,
-                        onCustomPinChange = { customPinInput = it.filter(Char::isDigit).take(8) },
-                        joinAddressInput = joinAddressInput,
-                        onJoinAddressChange = { joinAddressInput = it },
-                        joinPinInput = joinPinInput,
-                        onJoinPinChange = { joinPinInput = it.filter(Char::isDigit).take(8) },
-                        onStartModerator = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (!granted) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    startModeratorAction()
-                                }
-                            } else {
-                                startModeratorAction()
-                            }
-                        },
-                        onConnectManual = {
-                            LocalSessionManager.joinAsReader(context, joinAddressInput, joinPinInput)
-                        },
-                        onTapDiscoveredRoom = { room ->
-                            if (room.pinRequired) {
-                                roomPendingPin = room
-                                pendingPinText = ""
-                            } else {
-                                LocalSessionManager.joinAsReader(context, room.host, room.port, null)
-                            }
-                        },
-                        modifier = Modifier.widthIn(max = 720.dp)
-                    )
                 }
             }
-        }
+        )
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .floatingBottomInset(extraBottom = 94.dp)
+                .padding(horizontal = 16.dp)
+        )
     }
 
     roomPendingPin?.let { room ->
         AlertDialog(
             onDismissRequest = { roomPendingPin = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.imePadding(),
             title = { Text("PIN requerido") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -302,6 +332,7 @@ fun LocalWifiScreen(
                         onValueChange = { pendingPinText = it.filter(Char::isDigit).take(8) },
                         label = { Text("PIN") },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -328,6 +359,7 @@ private fun IdleSetupPane(
     state: LocalSessionUiState,
     discoveredRooms: List<LanDiscoveredRoom>,
     songCount: Int,
+    scrollState: androidx.compose.foundation.ScrollState,
     roomNameInput: String,
     onRoomNameChange: (String) -> Unit,
     moderatorNameInput: String,
@@ -348,19 +380,23 @@ private fun IdleSetupPane(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .verticalFadeMask(topFadeHeight = 84.dp, bottomFadeHeight = 32.dp)
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Network status hint
+        ExpressiveTopContentSpacer(extraHeight = 76.dp)
+
+        // Network status pill card
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.secondaryContainer,
+            border = expressiveHairlineBorder(0.28f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -393,9 +429,10 @@ private fun IdleSetupPane(
         }
 
         // Moderator card
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ExpressiveSectionSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = expressiveHairlineBorder(0.4f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -421,6 +458,7 @@ private fun IdleSetupPane(
                     onValueChange = onRoomNameChange,
                     label = { Text("Nombre de la sala") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().testTag("lan_room_name_input")
                 )
                 OutlinedTextField(
@@ -428,6 +466,7 @@ private fun IdleSetupPane(
                     onValueChange = onModeratorNameChange,
                     label = { Text("Tu nombre (moderador)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().testTag("lan_moderator_name_input")
                 )
                 Row(
@@ -448,13 +487,18 @@ private fun IdleSetupPane(
                         onValueChange = onCustomPinChange,
                         label = { Text("PIN opcional (vacío = aleatorio)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Button(
                     onClick = onStartModerator,
-                    modifier = Modifier.fillMaxWidth().testTag("lan_start_moderator_button")
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("lan_start_moderator_button")
                 ) {
                     Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -464,9 +508,10 @@ private fun IdleSetupPane(
         }
 
         // Reader card
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ExpressiveSectionSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = expressiveHairlineBorder(0.4f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -491,14 +536,16 @@ private fun IdleSetupPane(
                     )
                     discoveredRooms.forEach { room ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = expressiveHairlineBorder(0.32f),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable { onTapDiscoveredRoom(room) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -523,6 +570,7 @@ private fun IdleSetupPane(
                     label = { Text("IP o enlace del moderador") },
                     placeholder = { Text("Ej. 192.168.43.1") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().testTag("lan_join_address_input")
                 )
                 OutlinedTextField(
@@ -530,13 +578,18 @@ private fun IdleSetupPane(
                     onValueChange = onJoinPinChange,
                     label = { Text("PIN (si la sala lo pide)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("lan_join_pin_input")
                 )
                 OutlinedButton(
                     onClick = onConnectManual,
                     enabled = joinAddressInput.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().testTag("lan_join_button")
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("lan_join_button")
                 ) {
                     Text("Conectar a la sala")
                 }
@@ -547,7 +600,12 @@ private fun IdleSetupPane(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+
+        Spacer(
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .height(104.dp)
+        )
     }
 }
 
@@ -555,6 +613,7 @@ private fun IdleSetupPane(
 private fun ModeratorActivePane(
     state: LocalSessionUiState,
     songs: List<Song>,
+    scrollState: androidx.compose.foundation.ScrollState,
     onSelectIp: (String) -> Unit,
     onAutoBroadcastChanged: (Boolean) -> Unit,
     onBroadcastSong: (Song) -> Unit,
@@ -572,18 +631,22 @@ private fun ModeratorActivePane(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .verticalFadeMask(topFadeHeight = 84.dp, bottomFadeHeight = 32.dp)
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        ExpressiveTopContentSpacer(extraHeight = 76.dp)
+
         // Active status banner
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
+            border = expressiveHairlineBorder(0.28f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.WifiTethering, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -604,6 +667,7 @@ private fun ModeratorActivePane(
                 }
                 Button(
                     onClick = onStopModerator,
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
@@ -618,13 +682,14 @@ private fun ModeratorActivePane(
         }
 
         // QR & Address card
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ExpressiveSectionSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = expressiveHairlineBorder(0.4f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -637,6 +702,7 @@ private fun ModeratorActivePane(
                             FilterChip(
                                 selected = state.selectedIp == iface.ipAddress,
                                 onClick = { onSelectIp(iface.ipAddress) },
+                                shape = CircleShape,
                                 label = { Text("${iface.kind.labelEs}: ${iface.ipAddress}") }
                             )
                         }
@@ -645,13 +711,14 @@ private fun ModeratorActivePane(
 
                 if (qrBitmap != null && joinUrl != null) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = androidx.compose.ui.graphics.Color.White
+                        shape = RoundedCornerShape(20.dp),
+                        color = androidx.compose.ui.graphics.Color.White,
+                        border = expressiveHairlineBorder(0.25f)
                     ) {
                         Image(
                             bitmap = qrBitmap,
                             contentDescription = "Código QR para unirse a la sala Wi-Fi",
-                            modifier = Modifier.size(210.dp).padding(10.dp)
+                            modifier = Modifier.size(210.dp).padding(12.dp)
                         )
                     }
                     Text(
@@ -667,12 +734,12 @@ private fun ModeratorActivePane(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onCopyUrl(joinUrl) }) {
+                        OutlinedButton(onClick = { onCopyUrl(joinUrl) }, shape = CircleShape) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Copiar")
                         }
-                        OutlinedButton(onClick = { onShareUrl(joinUrl) }) {
+                        OutlinedButton(onClick = { onShareUrl(joinUrl) }, shape = CircleShape) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Compartir")
@@ -694,9 +761,10 @@ private fun ModeratorActivePane(
         }
 
         // Auto broadcast toggle + current live song
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ExpressiveSectionSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = expressiveHairlineBorder(0.4f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -747,15 +815,16 @@ private fun ModeratorActivePane(
             }
         }
 
-        // Quick song selector
         Text(
             text = "Enviar canción en vivo (${songs.size})",
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ExpressiveSectionSurface(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = expressiveHairlineBorder(0.4f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
@@ -801,6 +870,11 @@ private fun ModeratorActivePane(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+
+        Spacer(
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .height(104.dp)
+        )
     }
 }

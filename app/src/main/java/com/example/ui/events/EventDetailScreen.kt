@@ -1,6 +1,6 @@
 package com.example.ui.events
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,19 +11,24 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -37,30 +42,29 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,10 +73,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.EventSongItem
 import com.example.data.model.Song
-import com.example.data.model.WorshipEvent
 import com.example.domain.chord.ChordTransposer
+import com.example.ui.components.ExpressiveSectionSurface
+import com.example.ui.components.ExpressiveTopContentSpacer
+import com.example.ui.components.ExpressiveTopHeader
+import com.example.ui.components.HeaderActionPill
+import com.example.ui.components.expressiveHairlineBorder
+import com.example.ui.components.floatingBottomInset
+import com.example.ui.components.verticalFadeMask
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EventDetailScreen(
     viewModel: EventsViewModel,
@@ -88,6 +98,12 @@ fun EventDetailScreen(
     val event = remember(events, eventId) { events.firstOrNull { it.id == eventId } }
     val songsById = remember(songs) { songs.associateBy { it.id } }
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+    val isScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12
+        }
+    }
 
     var showAddSongDialog by remember { mutableStateOf(false) }
     var showEditEventDialog by remember { mutableStateOf(false) }
@@ -101,43 +117,155 @@ fun EventDetailScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("event_detail_back_button")
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        if (event == null) {
+            Text(
+                text = "Evento no encontrado.",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+            )
+        } else {
+            val orderedItems = remember(event.items) { event.sortedItems() }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .align(Alignment.TopCenter)
+                    .verticalFadeMask(topFadeHeight = 84.dp, bottomFadeHeight = 28.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = 116.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "top_spacer") {
+                    ExpressiveTopContentSpacer(extraHeight = 76.dp)
+                }
+
+                item(key = "isolation_banner") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(22.dp),
+                        border = expressiveHairlineBorder(0.28f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Volver"
-                        )
-                    }
-                },
-                title = {
-                    Column {
-                        Text(
-                            text = event?.name ?: "Evento",
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!event?.dateText.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Event,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = event?.dateText ?: "",
+                                text = "Tonos independientes: cambiar aquí o dentro del visor del evento no modifica el cancionero.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
-                },
-                actions = {
-                    if (event != null) {
+                }
+
+                if (event.notes.isNotBlank()) {
+                    item(key = "event_notes") {
+                        Text(
+                            text = event.notes,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                }
+
+                if (orderedItems.isEmpty()) {
+                    item(key = "empty_items") {
+                        ExpressiveSectionSurface(
+                            shape = RoundedCornerShape(28.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = expressiveHairlineBorder(0.38f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 40.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(52.dp)
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Sin canciones todavía",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Toca \"Agregar canción\" para armar el orden y elegir el tono específico de cada canción en este evento.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(orderedItems, key = { _, item -> item.id }) { index, item ->
+                        val song = songsById[item.songId]
+                        EventSongItemCard(
+                            index = index,
+                            totalCount = orderedItems.size,
+                            item = item,
+                            song = song,
+                            onOpenSong = {
+                                if (song != null) {
+                                    onOpenEventSong(event.id, item.id, song.id)
+                                }
+                            },
+                            onChangeKey = {
+                                if (song != null) {
+                                    editingKeyPair = item to song
+                                }
+                            },
+                            onMoveUp = { viewModel.moveItem(event, item.id, -1) },
+                            onMoveDown = { viewModel.moveItem(event, item.id, 1) },
+                            onRemove = { viewModel.removeItemFromEvent(event, item.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        ExpressiveTopHeader(
+            title = event?.name ?: "Evento",
+            subtitle = event?.dateText?.takeIf { it.isNotBlank() },
+            isScrolled = isScrolled,
+            onBack = onBack,
+            backTestTag = "event_detail_back_button",
+            backContentDescription = "Volver",
+            modifier = Modifier.align(Alignment.TopCenter),
+            actions = {
+                if (event != null) {
+                    HeaderActionPill(isScrolled = isScrolled) {
                         IconButton(
                             onClick = { showEditEventDialog = true },
                             modifier = Modifier.testTag("event_detail_edit_button")
@@ -155,143 +283,37 @@ fun EventDetailScreen(
                             )
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        },
-        floatingActionButton = {
-            if (event != null) {
-                ExtendedFloatingActionButton(
-                    onClick = { showAddSongDialog = true },
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    text = { Text("Agregar canción") },
-                    modifier = Modifier.testTag("event_add_song_button")
-                )
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            if (event == null) {
-                Text(
-                    text = "Evento no encontrado.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(24.dp)
-                )
-            } else {
-                val orderedItems = remember(event.items) { event.sortedItems() }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 760.dp)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Event,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Tonos independientes: cambiar aquí o dentro del visor del evento no modifica el cancionero.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-
-                    if (event.notes.isNotBlank()) {
-                        Text(
-                            text = event.notes,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    if (orderedItems.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(52.dp)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Sin canciones todavía",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Toca \"Agregar canción\" para armar el orden y elegir el tono específico de cada canción en este evento.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 6.dp,
-                                bottom = 96.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            itemsIndexed(orderedItems, key = { _, item -> item.id }) { index, item ->
-                                val song = songsById[item.songId]
-                                EventSongItemCard(
-                                    index = index,
-                                    totalCount = orderedItems.size,
-                                    item = item,
-                                    song = song,
-                                    onOpenSong = {
-                                        if (song != null) {
-                                            onOpenEventSong(event.id, item.id, song.id)
-                                        }
-                                    },
-                                    onChangeKey = {
-                                        if (song != null) {
-                                            editingKeyPair = item to song
-                                        }
-                                    },
-                                    onMoveUp = { viewModel.moveItem(event, item.id, -1) },
-                                    onMoveDown = { viewModel.moveItem(event, item.id, 1) },
-                                    onRemove = { viewModel.removeItemFromEvent(event, item.id) }
-                                )
-                            }
-                        }
-                    }
                 }
             }
+        )
+
+        if (event != null) {
+            ExtendedFloatingActionButton(
+                onClick = { showAddSongDialog = true },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                elevation = FloatingActionButtonDefaults.elevation(
+                    defaultElevation = 2.dp,
+                    pressedElevation = 3.dp
+                ),
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Agregar canción") },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(end = 18.dp, bottom = 18.dp)
+                    .testTag("event_add_song_button")
+            )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .floatingBottomInset(extraBottom = 86.dp)
+                .padding(horizontal = 16.dp)
+        )
     }
 
     if (showAddSongDialog && event != null) {
@@ -338,6 +360,8 @@ fun EventDetailScreen(
     if (showDeleteEventDialog && event != null) {
         AlertDialog(
             onDismissRequest = { showDeleteEventDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("¿Eliminar evento?") },
             text = {
                 Text("Se eliminará \"${event.name}\". Tus canciones del cancionero seguirán intactas.")
@@ -376,12 +400,14 @@ private fun EventSongItemCard(
     onMoveDown: () -> Unit,
     onRemove: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    val shape = RoundedCornerShape(24.dp)
+    ExpressiveSectionSurface(
+        shape = shape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = expressiveHairlineBorder(0.4f),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
             .clickable(enabled = song != null, onClick = onOpenSong)
             .testTag("event_item_card_${item.id}")
     ) {
@@ -391,9 +417,9 @@ private fun EventSongItemCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
@@ -431,6 +457,7 @@ private fun EventSongItemCard(
                 AssistChip(
                     onClick = onChangeKey,
                     enabled = song != null,
+                    shape = CircleShape,
                     label = {
                         Text(
                             text = "Tono: ${item.targetKey}",
@@ -449,7 +476,7 @@ private fun EventSongItemCard(
             ) {
                 if (item.singerName.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         color = MaterialTheme.colorScheme.tertiaryContainer
                     ) {
                         Row(
@@ -527,6 +554,9 @@ private fun AddSongToEventDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.imePadding(),
         title = {
             Text(if (selectedSong == null) "Elegir canción" else "Tono para el evento")
         },
@@ -543,6 +573,7 @@ private fun AddSongToEventDialog(
                         placeholder = { Text("Buscar por título o artista") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         singleLine = true,
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("event_picker_search")
@@ -559,6 +590,7 @@ private fun AddSongToEventDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(260.dp)
+                                .verticalFadeMask(topFadeHeight = 16.dp, bottomFadeHeight = 16.dp)
                         ) {
                             itemsIndexed(filtered, key = { _, s -> s.id }) { idx, s ->
                                 Column(
@@ -625,6 +657,7 @@ private fun AddSongToEventDialog(
                                         singerName = singer
                                         selectedKey = key
                                     },
+                                    shape = CircleShape,
                                     label = { Text("$singer · $key") }
                                 )
                             }
@@ -643,6 +676,7 @@ private fun AddSongToEventDialog(
                             FilterChip(
                                 selected = selectedKey.equals(keyName, ignoreCase = true),
                                 onClick = { selectedKey = keyName },
+                                shape = CircleShape,
                                 label = { Text(keyName) }
                             )
                         }
@@ -653,6 +687,7 @@ private fun AddSongToEventDialog(
                         label = { Text("Cantante (opcional)") },
                         placeholder = { Text("Ej. María") },
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -693,6 +728,9 @@ private fun EventItemKeyDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.imePadding(),
         title = { Text("Tono en el evento") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -721,6 +759,7 @@ private fun EventItemKeyDialog(
                                     singerName = singer
                                     selectedKey = key
                                 },
+                                shape = CircleShape,
                                 label = { Text("$singer · $key") }
                             )
                         }
@@ -734,6 +773,7 @@ private fun EventItemKeyDialog(
                         FilterChip(
                             selected = selectedKey.equals(keyName, ignoreCase = true),
                             onClick = { selectedKey = keyName },
+                            shape = CircleShape,
                             label = { Text(keyName) }
                         )
                     }
@@ -743,6 +783,7 @@ private fun EventItemKeyDialog(
                     onValueChange = { if (it.length <= Song.MAX_SINGER_NAME_LENGTH) singerName = it },
                     label = { Text("Cantante (opcional)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

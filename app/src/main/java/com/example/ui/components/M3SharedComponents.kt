@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -36,7 +38,6 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,7 +75,7 @@ import com.example.ui.theme.tagColorsForIndex
 fun M3InteractiveCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     content: @Composable () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -93,13 +94,13 @@ fun M3InteractiveCard(
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused -> MaterialTheme.colorScheme.primary
-            isHovered -> MaterialTheme.colorScheme.outline
-            else -> MaterialTheme.colorScheme.outlineVariant
+            isHovered -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
         },
         label = "cardBorderColor"
     )
     val tonalElevation by animateDpAsState(
-        targetValue = if (isHovered || isFocused) 3.dp else 0.dp,
+        targetValue = if (isHovered || isFocused) 1.dp else 0.dp,
         label = "cardElevation"
     )
 
@@ -107,7 +108,8 @@ fun M3InteractiveCard(
         shape = shape,
         color = containerColor,
         tonalElevation = tonalElevation,
-        border = BorderStroke(if (isFocused) 2.dp else 1.dp, borderColor),
+        shadowElevation = 0.dp,
+        border = BorderStroke(if (isFocused) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
             .clip(shape)
             .hoverable(interactionSource)
@@ -129,7 +131,8 @@ fun OfflineModeBanner(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(12.dp),
+        shape = CircleShape,
+        border = expressiveHairlineBorder(0.28f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("offline_mode_banner")
@@ -195,6 +198,8 @@ fun SignOutConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("¿Cerrar sesión?") },
         text = {
             Text(
@@ -237,6 +242,9 @@ fun AssignTagsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.imePadding(),
         title = { Text("Etiquetas de canción") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,6 +259,7 @@ fun AssignTagsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 240.dp)
+                        .verticalFadeMask(topFadeHeight = 16.dp, bottomFadeHeight = 16.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     val displayedTags = listOf(Tag.favoritesVirtualTag()) + allTags.filterNot {
@@ -318,12 +327,15 @@ fun TagManagerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.imePadding(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Label, contentDescription = null)
+                Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text("Gestionar etiquetas")
             }
         },
@@ -365,8 +377,9 @@ fun TagManagerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 260.dp)
+                            .verticalFadeMask(topFadeHeight = 16.dp, bottomFadeHeight = 16.dp)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         customTags.forEachIndexed { index, tag ->
                         Row(
@@ -483,6 +496,8 @@ fun TagManagerDialog(
     tagPendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { tagPendingDelete = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("¿Eliminar etiqueta?") },
             text = {
                 Text(
@@ -524,6 +539,9 @@ private fun TagEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.imePadding(),
         title = { Text(if (initialTag == null) "Nueva etiqueta" else "Editar etiqueta") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -532,6 +550,7 @@ private fun TagEditDialog(
                     onValueChange = { name = it.take(Tag.MAX_NAME_LENGTH) },
                     label = { Text("Nombre") },
                     singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tag_name_input")

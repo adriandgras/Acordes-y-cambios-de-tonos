@@ -30,18 +30,20 @@ private val DarkColorScheme = darkColorScheme(
     onTertiaryContainer = TerracottaContainerLight,
     background = StageBackground,
     onBackground = IvoryText,
-    surface = StageSurface,
+    surface = StageBackground,
     onSurface = IvoryText,
     surfaceVariant = StageSurfaceHigh,
     onSurfaceVariant = IvoryMuted,
     surfaceContainerLowest = StageBackground,
-    surfaceContainerLow = StageSurface,
-    surfaceContainer = StageSurfaceHigh,
-    surfaceContainerHigh = StageSurfaceHighest,
-    surfaceContainerHighest = Color(0xFF3E3856),
+    surfaceContainerLow = StageSurfaceLow,
+    surfaceContainer = StageSurface,
+    surfaceContainerHigh = StageSurfaceHigh,
+    surfaceContainerHighest = StageSurfaceHighest,
     outline = OutlineStage,
-    outlineVariant = StageSurfaceHighest,
-    error = ErrorDark
+    outlineVariant = OutlineVariantStage,
+    error = ErrorDark,
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -59,25 +61,28 @@ private val LightColorScheme = lightColorScheme(
     onTertiaryContainer = Color(0xFF411207),
     background = ParchmentBackground,
     onBackground = InkPrimary,
-    surface = ParchmentSurface,
+    surface = ParchmentBackground,
     onSurface = InkPrimary,
-    surfaceVariant = ParchmentSurfaceHigh,
+    surfaceVariant = ParchmentSurface,
     onSurfaceVariant = InkSecondary,
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = ParchmentSurface,
-    surfaceContainer = ParchmentSurfaceHigh,
-    surfaceContainerHigh = Color(0xFFE4DAC7),
-    surfaceContainerHighest = Color(0xFFDBD0BA),
+    surfaceContainerLowest = ParchmentLowest,
+    surfaceContainerLow = ParchmentSurfaceLow,
+    surfaceContainer = ParchmentSurface,
+    surfaceContainerHigh = ParchmentSurfaceHigh,
+    surfaceContainerHighest = ParchmentSurfaceHighest,
     outline = OutlineWarm,
-    outlineVariant = ParchmentSurfaceHigh,
-    error = ErrorLight
+    outlineVariant = OutlineVariantWarm,
+    error = ErrorLight,
+    errorContainer = ErrorContainerLight,
+    onErrorContainer = OnErrorContainerLight
 )
 
 val AppShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
     large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 /**

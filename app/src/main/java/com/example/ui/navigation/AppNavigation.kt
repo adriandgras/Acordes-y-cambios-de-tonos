@@ -1,12 +1,27 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Settings
@@ -20,13 +35,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,10 +50,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -68,6 +87,9 @@ import com.example.data.repository.OfflineMigrationCoordinator
 import com.example.data.repository.OfflineMigrationResult
 import com.example.data.repository.OfflineRepertoireRepository
 import com.example.data.repository.RepertoireRepository
+import com.example.ui.components.FloatingBottomScrim
+import com.example.ui.components.FloatingControlCapsule
+import com.example.ui.components.expressiveHairlineBorder
 import com.example.ui.detail.EventKeyOverride
 import com.example.ui.detail.SongDetailScreen
 import com.example.ui.detail.SongDetailViewModel
@@ -176,6 +198,8 @@ fun AppNavigation(
                     val accountLabel = user.email ?: uid
                     AlertDialog(
                         onDismissRequest = { if (!isMigrating) showMigrateDialog = false },
+                        shape = RoundedCornerShape(28.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         title = {
                             Text(
                                 when {
@@ -332,80 +356,35 @@ private fun RepertoireNavShell(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showTopLevelNav && !useRail) {
-                    NavigationBar(
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_LIBRARY,
-                            onClick = { navigateTopLevel(ROUTE_LIBRARY) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_LIBRARY) Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic,
-                                    contentDescription = stringResource(R.string.nav_library)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_library)) },
-                            modifier = Modifier.testTag("nav_library_tab")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_QUICK_TRANSPOSE,
-                            onClick = { navigateTopLevel(ROUTE_QUICK_TRANSPOSE) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_QUICK_TRANSPOSE) Icons.Rounded.Tune else Icons.Outlined.Tune,
-                                    contentDescription = stringResource(R.string.nav_quick_transpose)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_quick_transpose)) },
-                            modifier = Modifier.testTag("nav_quick_tab")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_LOCAL_WIFI,
-                            onClick = { navigateTopLevel(ROUTE_LOCAL_WIFI) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_LOCAL_WIFI) Icons.Rounded.WifiTethering else Icons.Outlined.WifiTethering,
-                                    contentDescription = "En vivo"
-                                )
-                            },
-                            label = { Text("En vivo") },
-                            modifier = Modifier.testTag("nav_live_tab")
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_SETTINGS,
-                            onClick = { navigateTopLevel(ROUTE_SETTINGS) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
-                                    contentDescription = "Ajustes"
-                                )
-                            },
-                            label = { Text("Ajustes") },
-                            modifier = Modifier.testTag("nav_settings_tab")
-                        )
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxSize()) {
                 if (showTopLevelNav && useRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(vertical = 12.dp, horizontal = 4.dp)
+                            .clip(RoundedCornerShape(28.dp))
                     ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val railColors = NavigationRailItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_LIBRARY,
                             onClick = { navigateTopLevel(ROUTE_LIBRARY) },
+                            colors = railColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_LIBRARY) Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic,
@@ -418,6 +397,7 @@ private fun RepertoireNavShell(
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_QUICK_TRANSPOSE,
                             onClick = { navigateTopLevel(ROUTE_QUICK_TRANSPOSE) },
+                            colors = railColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_QUICK_TRANSPOSE) Icons.Rounded.Tune else Icons.Outlined.Tune,
@@ -430,6 +410,7 @@ private fun RepertoireNavShell(
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_LOCAL_WIFI,
                             onClick = { navigateTopLevel(ROUTE_LOCAL_WIFI) },
+                            colors = railColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_LOCAL_WIFI) Icons.Rounded.WifiTethering else Icons.Outlined.WifiTethering,
@@ -442,6 +423,7 @@ private fun RepertoireNavShell(
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_SETTINGS,
                             onClick = { navigateTopLevel(ROUTE_SETTINGS) },
+                            colors = railColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
@@ -711,6 +693,149 @@ private fun RepertoireNavShell(
                     }
                 }
             }
+
+            if (showTopLevelNav && !useRail) {
+                Box(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    FloatingBottomScrim(
+                        height = 104.dp,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                    FloatingBottomNavCapsule(
+                        currentRoute = currentRoute,
+                        onSelectRoute = ::navigateTopLevel,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .widthIn(max = 420.dp)
+                    )
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun FloatingBottomNavCapsule(
+    currentRoute: String?,
+    onSelectRoute: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FloatingControlCapsule(
+        shape = CircleShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        border = expressiveHairlineBorder(0.52f),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FloatingNavCapsuleItem(
+                label = stringResource(R.string.nav_library),
+                selected = currentRoute == ROUTE_LIBRARY,
+                selectedIcon = Icons.Rounded.LibraryMusic,
+                unselectedIcon = Icons.Outlined.LibraryMusic,
+                testTag = "nav_library_tab",
+                onClick = { onSelectRoute(ROUTE_LIBRARY) },
+                modifier = Modifier.weight(1f)
+            )
+            FloatingNavCapsuleItem(
+                label = stringResource(R.string.nav_quick_transpose),
+                selected = currentRoute == ROUTE_QUICK_TRANSPOSE,
+                selectedIcon = Icons.Rounded.Tune,
+                unselectedIcon = Icons.Outlined.Tune,
+                testTag = "nav_quick_tab",
+                onClick = { onSelectRoute(ROUTE_QUICK_TRANSPOSE) },
+                modifier = Modifier.weight(1f)
+            )
+            FloatingNavCapsuleItem(
+                label = "En vivo",
+                selected = currentRoute == ROUTE_LOCAL_WIFI,
+                selectedIcon = Icons.Rounded.WifiTethering,
+                unselectedIcon = Icons.Outlined.WifiTethering,
+                testTag = "nav_live_tab",
+                onClick = { onSelectRoute(ROUTE_LOCAL_WIFI) },
+                modifier = Modifier.weight(1f)
+            )
+            FloatingNavCapsuleItem(
+                label = "Ajustes",
+                selected = currentRoute == ROUTE_SETTINGS,
+                selectedIcon = Icons.Rounded.Settings,
+                unselectedIcon = Icons.Outlined.Settings,
+                testTag = "nav_settings_tab",
+                onClick = { onSelectRoute(ROUTE_SETTINGS) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavCapsuleItem(
+    label: String,
+    selected: Boolean,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0f)
+        },
+        animationSpec = tween(220),
+        label = "nav_item_pill"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "nav_item_content"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                onClick = onClick
+            )
+            .background(pillColor, CircleShape)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = if (selected) selectedIcon else unselectedIcon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

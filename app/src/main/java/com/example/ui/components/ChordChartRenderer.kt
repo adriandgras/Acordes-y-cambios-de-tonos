@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -91,18 +92,18 @@ fun ChordChartView(
                 is ChartLine.SectionHeader -> {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
                         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
                     ) {
                         Text(
                             text = line.title,
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = (14 * fontScale).sp,
-                                lineHeight = (19 * fontScale).sp
+                                fontSize = (13.5f * fontScale).sp,
+                                lineHeight = (18 * fontScale).sp
                             ),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -149,17 +150,14 @@ fun ChordChartView(
                 is ChartLine.MeasureRow -> {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        ),
+                        shape = RoundedCornerShape(18.dp),
+                        border = expressiveHairlineBorder(0.38f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         FlowRow(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -335,9 +333,10 @@ fun TranspositionControlCard(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(26.dp),
+        border = expressiveHairlineBorder(0.45f),
+        tonalElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -460,6 +459,7 @@ fun TranspositionControlCard(
                     FilterChip(
                         selected = isSelected,
                         onClick = { onSelectTargetKey(keyCandidate) },
+                        shape = CircleShape,
                         label = {
                             Text(
                                 text = keyCandidate,
@@ -469,7 +469,13 @@ fun TranspositionControlCard(
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         ),
                         modifier = Modifier.testTag("key_chip_$keyCandidate")
                     )
@@ -489,12 +495,21 @@ fun TranspositionControlCard(
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectSpelling(mode) },
+                        shape = CircleShape,
                         label = {
                             Text(
                                 text = mode.labelEs,
                                 style = MaterialTheme.typography.labelMedium
                             )
                         },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        ),
                         modifier = Modifier.testTag("spelling_chip_${mode.name.lowercase()}")
                     )
                 }
